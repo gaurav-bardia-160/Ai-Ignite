@@ -15,7 +15,6 @@
     compatibility: '<path d="m8 12 3 3 5-6M12 22l-7-5V6l7-3 7 3v11z"/>',
     orders: '<path d="M3 5h18v13H3zM3 6l9 7 9-7m-10 14h2"/>',
     listing: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 9h6m-6 4h6m-6 4h4"/>',
-    recovery: '<path d="m8 5 2-2 4 2 2 4m0 0 1-4m-1 4-4-1m8 5 1 3-3 3h-5m0 0 3 3m-3-3 3-3M8 18H5l-2-4 3-5m0 0-4 1m4-1 1 4"/>',
     packaging: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 9v9m8-13.5L12 12 4 7.5m4-2.3 8 4.5"/>',
     play: '<path d="M9 5.5 19 12 9 18.5z"/>',
     check: '<path d="m5 12 4 4L19 6"/>', alert: '<path d="M12 8v5m0 3v.1"/><circle cx="12" cy="12" r="9"/>',
@@ -51,16 +50,13 @@
     { id: 'listing', title: 'Listing audit', group: 'Operations', desc: 'Spot product claims that can cause returns.', why: 'Compare a product listing with the approved product facts to catch missing and inaccurate claims.', action: 'Audit listing',
       fields: [formField('Approved product facts', 'Enter field and value pairs from the product sheet.', { rows: 7 }), formField('Published listing', 'Paste the description or a list of attributes. Relay looks for model, voltage, cable length, weight and pack quantity in descriptions.', { rows: 7, upload: true })],
       sample: [`Model: LAMP-24\nVoltage: 24 V DC\nCable length: 2 m\nWeight: 650 g\nPack quantity: 1`, `Model LAMP-24. This 24 V DC lamp ships with a 150 cm cable, weighs 0.65 kg, and comes in a pack of 2.`] },
-    { id: 'recovery', title: 'Material recovery', group: 'Operations', desc: 'Match leftover stock to parts you can cut.', why: 'Build a cutting plan that reuses offcuts by material and length and shows the pieces still needed.', action: 'Plan cuts',
-      fields: [formField('Available offcuts', 'One CSV row per offcut with ID, material and length (mm).', { rows: 6, upload: true, textOnly: true }), formField('Parts needed', 'One CSV row per part with part name, material, length (mm) and quantity.', { rows: 6, upload: true, textOnly: true }), formField('Cutting loss (mm)', 'Material lost to the saw on a cut, also called kerf.', { type: 'number' })],
-      sample: [`Offcut ID,Material,Length\nAL-17,Aluminium,950\nAL-23,Aluminium,610\nAL-31,Aluminium,420\nST-04,Steel,730`, `Part,Material,Length,Quantity\nBracket rail,Aluminium,440,2\nMount plate,Aluminium,220,3\nSupport strip,Steel,320,2`, '3'] },
     { id: 'packaging', title: 'Packaging inspection', group: 'Operations', desc: 'Verify print-proof text against approved copy.', why: 'Read a packaging proof and highlight label text that differs from the approved version before printing.', action: 'Inspect packaging',
       fields: [formField('Approved packaging copy', 'Use one field and value per line.', { rows: 7, upload: true }), formField('Packaging print proof', 'Paste proof text or upload a label photo or PDF. Review extracted text before comparing.', { rows: 7, upload: true })],
       sample: [`Model: LAMP-24\nVoltage: 24 V DC\nPack quantity: 1\nBarcode: 8901234567890\nWarning: Indoor use only`, `Model: LAMP-24\nVoltage: 12 V DC\nPack quantity: 1\nBarcode: 8901234567898\nWarning: Indoor use only`] }
   ];
 
   const byId = id => tools.find(tool => tool.id === id);
-  const guide = ['orders', 'quotes', 'compatibility', 'invoice', 'duplicate', 'recovery', 'listing', 'packaging'].map(byId);
+  const guide = ['orders', 'quotes', 'compatibility', 'invoice', 'duplicate', 'listing', 'packaging'].map(byId);
   const samples = Object.fromEntries(tools.map(tool => [tool.id, run(tool.id, tool.sample)]));
   const state = { drafts: {}, results: {}, savedResults: {}, linked: {}, sampleDrafts: new Set(), cases: caseBook.read(), history: [], filter: 'All tools', guide: -1, imports: new Map(), previews: new Map() };
   try { state.history = JSON.parse(localStorage.getItem('relay-recent-v1') ?? '[]').filter(item => byId(item.id)).slice(0, 8); } catch { /* Storage is optional. */ }
@@ -84,20 +80,20 @@
 
   function renderNav(id) {
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
+    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
       <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
   }
 
   function overview() {
     const file = state.cases.work;
-    const { saved, reviews } = caseBook.totals(file);
+    const { saved, reviews, completed } = caseBook.totals(file);
     const order = file.entries.orders?.context;
     const queue = [
       ...caseBook.checks.filter(id => file.entries[id]?.status === 'Review' && !file.reviews[id]).map(id => ({ id, title: byId(id).title, detail: file.entries[id].findings.find(item => item.tone === 'warn')?.title ?? file.entries[id].title })),
       ...caseBook.crossChecks(file).filter(item => !item.ok && !file.reviews[item.id])
     ];
     const groups = ['Finance', 'Operations'].filter(group => state.filter === 'All tools' || state.filter === group);
-    const stats = [[saved, 'Checks saved', 'file', 'blue'], [reviews, 'Awaiting review', 'alert', 'amber'], [Object.keys(file.reviews).length, 'Reviews completed', 'check', 'green']];
+    const stats = [[saved, 'Checks saved', 'file', 'blue'], [reviews, 'Awaiting review', 'alert', 'amber'], [completed, 'Reviews completed', 'check', 'green']];
     return `
       <section class="overview-header"><div><h1>Operations overview</h1><p>Purchasing, invoice review, and quality checks</p></div><div class="page-actions"><a class="button button-outline" href="#sample-case">Open sample case</a><a class="button button-outline" href="#automation">Automation workspace</a><a class="button button-dark" href="#intake">${icon('upload')} Import business data</a></div></section>
       <section class="stats" aria-label="Working case metrics">${renderStats(stats)}</section>
@@ -572,7 +568,6 @@
       case 'compatibility': values(businessData('Required specification', 'spec', draft[0]), businessData('Offered specification', 'quote', draft[1])); break;
       case 'listing': values(businessData('Approved reference copy', 'spec', draft[0]), businessData(name, 'listing', draft[1])); break;
       case 'packaging': values(businessData('Packaging reference copy', 'spec', draft[0]), businessData(name, 'packaging', draft[1])); break;
-      case 'recovery': values(businessData(name, 'material', /(?:stock|offcut) id/i.test(draft[0].split(/\r?\n/)[0]) ? draft[0] : `Offcut ID,Material,Length\n${draft[0]}`)); break;
     }
   }
 
@@ -602,7 +597,6 @@
       }
       case 'spec': id = 'compatibility'; draft = [fields(record), '']; break;
       case 'listing': case 'packaging': id = record.type; draft = [fields(spec), fields(record)]; break;
-      case 'material': id = 'recovery'; draft = [`Offcut ID,Material,Length\n${csvLine([f.stockId, f.material, globalThis.RelayImpact.mm(f.length)])}`, '', '3']; break;
       default: return;
     }
     endGuide();

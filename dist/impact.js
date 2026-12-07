@@ -17,10 +17,6 @@
     return /^(?:\d{1,2} [a-z]{3,9} \d{4}|[a-z]{3,9} \d{1,2},? \d{4})$/i.test(input) && Number.isFinite(Date.parse(input)) ? Date.parse(input) : null;
   };
   const integer = value => /^\d+$/.test(String(value ?? '').trim()) && Number.isSafeInteger(+value) ? +value : null;
-  const mm = value => {
-    const match = String(value ?? '').trim().match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m|in)?$/i);
-    return match ? +match[1] * ({ mm: 1, cm: 10, m: 1000, in: 25.4 })[(match[2] || 'mm').toLowerCase()] : null;
-  };
   function amount(value) {
     const text = String(value ?? '').trim();
     const match = text.match(/^\s*(-?)\s*(?:INR|USD|GBP|EUR|Rs\.?|₹|\$|€|£)?\s*((?:\d{1,3}(?:,\d{2,3})*,\d{3})|\d+)(?:\.(\d{1,2}))?\s*(?:INR|USD|GBP|EUR)?$/i);
@@ -32,7 +28,7 @@
   const money = (cents, currency) => cents === null ? 'Unavailable' : new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(cents / 100);
   const currencyOf = fields => {
     const tokens = [fields.currency, fields.total, fields.subtotal, fields.amount, fields.unitPrice, fields.fees].filter(Boolean).join(' ');
-    const seen = currencies.filter(code => new RegExp(`\\b${code}\\b`, 'i').test(tokens) || ({ INR: /₹|\bRs\.?\s*\d/i, USD: /\$/, EUR: /€/, GBP: /£/ })[code].test(tokens));
+    const seen = currencies.filter(code => new RegExp(`(?<![a-z])${code}(?![a-z])`, 'i').test(tokens) || ({ INR: /₹|\bRs\.?\s*\d/i, USD: /\$/, EUR: /€/, GBP: /£/ })[code].test(tokens));
     return seen.length > 1 || fields.currency && !currencies.includes(String(fields.currency).toUpperCase().trim()) ? null : seen[0] ?? 'INR';
   };
   const fieldLabels = {
@@ -41,22 +37,20 @@
     invoiceId: 'Invoice number', total: 'Invoice total', subtotal: 'Subtotal', tax: 'Tax', date: 'Document date',
     paymentId: 'Payment reference', amount: 'Payment amount', status: 'Status', currency: 'Currency',
     voltage: 'Voltage', current: 'Current', connector: 'Connector', width: 'Mounting width', weight: 'Weight', cable: 'Cable length',
-    pack: 'Pack quantity', barcode: 'Barcode', warning: 'Warning', country: 'Country of origin', title: 'Product name',
-    stockId: 'Offcut ID', material: 'Material', length: 'Length per piece', parts: 'Parts per unit'
+    pack: 'Pack quantity', barcode: 'Barcode', warning: 'Warning', country: 'Country of origin', title: 'Product name'
   };
   const specs = ['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country'];
   const types = {
-    order: { name: 'Customer order', group: 'Sales', required: ['orderId'], fields: ['orderId', 'customer', 'sku', 'title', 'quantity', 'unitPrice', 'currency', 'date', 'due', 'status', 'material', 'length', 'parts'] },
+    order: { name: 'Customer order', group: 'Sales', required: ['orderId'], fields: ['orderId', 'customer', 'sku', 'title', 'quantity', 'unitPrice', 'currency', 'date', 'due', 'status'] },
     quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', ...specs] },
     invoice: { name: 'Invoice', group: 'Finance', required: ['invoiceId', 'supplier'], fields: ['invoiceId', 'orderId', 'quoteId', 'supplier', 'sku', 'quantity', 'subtotal', 'tax', 'total', 'currency', 'date'] },
     payment: { name: 'Payment', group: 'Finance', required: ['invoiceId', 'amount'], fields: ['paymentId', 'invoiceId', 'supplier', 'amount', 'currency', 'date', 'status'] },
-    spec: { name: 'Product specification', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs, 'material', 'length', 'parts'] },
+    spec: { name: 'Product specification', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
     listing: { name: 'Product listing', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
-    packaging: { name: 'Packaging proof', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
-    material: { name: 'Material stock', group: 'Production', required: ['stockId', 'material', 'length'], fields: ['stockId', 'material', 'length', 'quantity', 'status'] }
+    packaging: { name: 'Packaging proof', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] }
   };
-  const labelId = (kind, f) => ({ order: f.orderId, quote: f.quoteId || f.supplier, invoice: f.invoiceId, payment: f.paymentId || f.invoiceId, spec: f.sku, listing: f.sku, packaging: f.sku, material: f.stockId })[kind];
-  const recordKey = (kind, f) => `${kind}:${({ order: [f.orderId, f.sku], quote: f.quoteId ? [supplierKey(f.supplier), f.quoteId, f.sku] : [f.orderId, f.sku, supplierKey(f.supplier), f.date], invoice: [supplierKey(f.supplier), f.invoiceId], payment: f.paymentId ? [supplierKey(f.supplier), f.paymentId] : [f.invoiceId, supplierKey(f.supplier), f.date, f.amount], spec: [f.sku], listing: [f.sku || f.barcode || f.title], packaging: [f.sku || f.barcode || f.title], material: [f.stockId] })[kind].map(ref).join('|')}`;
+  const labelId = (kind, f) => ({ order: f.orderId, quote: f.quoteId || f.supplier, invoice: f.invoiceId, payment: f.paymentId || f.invoiceId, spec: f.sku, listing: f.sku, packaging: f.sku })[kind];
+  const recordKey = (kind, f) => `${kind}:${({ order: [f.orderId, f.sku], quote: f.quoteId ? [supplierKey(f.supplier), f.quoteId, f.sku] : [f.orderId, f.sku, supplierKey(f.supplier), f.date], invoice: [supplierKey(f.supplier), f.invoiceId], payment: f.paymentId ? [supplierKey(f.supplier), f.paymentId] : [f.invoiceId, supplierKey(f.supplier), f.date, f.amount], spec: [f.sku], listing: [f.sku || f.barcode || f.title], packaging: [f.sku || f.barcode || f.title] })[kind].map(ref).join('|')}`;
   function missing(kind, fields) {
     if (['listing', 'packaging'].includes(kind) && (String(fields.title ?? '').trim() || String(fields.barcode ?? '').trim())) return [];
     return types[kind].required.filter(key => !String(fields[key] ?? '').trim());
@@ -84,7 +78,6 @@
     const characterScore = aChars.size && bChars.size ? 2 * [...aChars].filter(value => bChars.has(value)).length / (aChars.size + bChars.size) : 0;
     return Math.max(2 * matched / (left.size + right.size), characterScore * .91);
   }
-  const materialKey = value => normalize(value).replace(/^aluminum\b/, 'aluminium');
   const settled = value => ['paid', 'settled', 'cleared', 'completed'].includes(normalize(value));
   const pending = value => ['pending', 'scheduled', 'queued', 'approved for payment'].includes(normalize(value));
   const inactive = value => ['closed', 'delivered', 'cancelled', 'canceled', 'fulfilled', 'rejected', 'used'].includes(normalize(value));
@@ -116,6 +109,10 @@
   function scenario(order, quote, alternative, quantity, start) {
     const first = costFor(quote, quantity);
     const second = costFor(alternative, quantity);
+    const salePrice = amount(order.fields.unitPrice);
+    const orderCurrency = currencyOf(order.fields);
+    const proceeds = salePrice !== null && salePrice >= 0 && orderCurrency && quantity > 0 ? safe(salePrice * quantity) : null;
+    const contribution = cost => proceeds !== null && cost?.currency === orderCurrency ? { cents: proceeds - cost.cents, currency: orderCurrency } : null;
     const need = date(order.fields.due);
     const startDay = date(start);
     const evaluate = candidate => {
@@ -125,6 +122,7 @@
         daysLate: delivery === null || need === null ? null : Math.max(0, Math.ceil((delivery.at - need) / 864e5)) };
     };
     return { first, second, difference: first && second && first.currency === second.currency ? { cents: second.cents - first.cents, currency: first.currency } : null,
+      orderValue: proceeds === null ? null : { cents: proceeds, currency: orderCurrency }, contribution: [contribution(first), contribution(second)],
       quote: evaluate(quote), alternative: evaluate(alternative) };
   }
 
@@ -147,6 +145,7 @@
     const ordersByRef = groupBy(orders, item => ref(item.fields.orderId));
     const quoteOrders = groupBy(quotes, item => ref(item.fields.orderId));
     const paymentsByRef = groupBy(payments, item => ref(item.fields.invoiceId));
+    const billedByOrder = new Map();
     const ordersBySku = groupBy(orders, item => ref(item.fields.sku));
     const specsBySku = approvedSpecs(records, history);
     const confirmed = groupBy(reviewHistory.filter(item => item.status === 'Confirmed'), item => `${item.kind}:${supplierKey(item.supplier)}`);
@@ -167,10 +166,25 @@
       issues.push({ id, signature, kind, title, evidence, ids, action: recurrence ? `${action} Review ${recurrence} previously confirmed occurrence(s) before approving this case.` : action, certainty, exposure, decision, supplier, recurrence });
     }
     const orderCandidates = f => (ordersByRef.get(ref(f.orderId)) ?? []).filter(item => !f.sku || !item.fields.sku || ref(item.fields.sku) === ref(f.sku));
+    const forPurchaseOrder = (record, matches) => {
+      const { orderId, sku } = record.fields;
+      const all = ordersByRef.get(ref(orderId)) ?? [];
+      if (sku && !matches.length && all.length && all.every(item => ref(item.fields.sku))) {
+        issue('order-item-conflict', `${types[record.type].name} names an SKU absent from the order`,
+          [`${record.label} names ${sku} for ${orderId}.`, `Recorded order SKUs: ${[...new Set(all.map(item => item.fields.sku))].join(', ')}.`],
+          [record, ...all], 'Verify the item code or request a corrected document before using it.');
+      } else if (!sku && all.length > 1) {
+        issue('order-item-missing', `${types[record.type].name} cannot be assigned to an order line`,
+          [`${record.label} references ${orderId}, which has ${all.length} saved lines.`, 'The document has no item code in the saved record.'],
+          [record, ...all], 'Add the SKU or check whether the document covers the entire order.', 'Possible');
+      }
+    };
 
     for (const quote of quotes) {
       const f = quote.fields;
-      for (const order of orderCandidates(f)) {
+      const matches = orderCandidates(f);
+      forPurchaseOrder(quote, matches);
+      for (const order of matches) {
         if (!f.sku && (ordersByRef.get(ref(f.orderId))?.length ?? 0) > 1) continue;
         link(order, quote, 'Purchase order and item references');
         const wanted = integer(order.fields.quantity);
@@ -192,9 +206,15 @@
       if (currency && total !== null && subtotal !== null && tax !== null && safe(subtotal + tax) !== null && total !== subtotal + tax) issue('invoice-math', 'Invoice total does not reconcile',
         [`Printed total ${money(total, currency)}.`, `Subtotal plus tax ${money(subtotal + tax, currency)}.`], [invoice], 'Ask for a corrected invoice before approving it.', 'Documented', { cents: Math.abs(total - subtotal - tax), currency, label: 'Amount discrepancy' });
       const matchingOrders = orderCandidates(f);
+      forPurchaseOrder(invoice, matchingOrders);
       for (const order of matchingOrders) {
+        if (matchingOrders.length > 1) continue;
         link(order, invoice, f.sku ? 'Purchase order and item references' : 'Purchase order reference');
         const billed = integer(f.quantity), wanted = integer(order.fields.quantity);
+        if (billed > 0 && (total === null || total > 0)) {
+          if (!billedByOrder.has(order.id)) billedByOrder.set(order.id, []);
+          billedByOrder.get(order.id).push({ invoice, billed, order });
+        }
         if (matchingOrders.length === 1 && billed !== null && wanted !== null && billed > wanted) issue('excess-billed', 'Invoice bills more units than ordered',
           [`Order ${order.label} lists ${wanted} units.`, `Invoice ${invoice.label} bills ${billed} units.`], [order, invoice], 'Check amendments, receipts and split shipments with procurement before approving.');
       }
@@ -229,6 +249,24 @@
         [`Invoice ${invoice.label} totals ${money(total, currency)}.`, `${cleared.length} settled payment record(s) total ${money(paid, currency)}.`], [invoice, ...cleared], 'Verify settlement in the bank or ledger, then contact the supplier about reconciliation.', 'Documented', { cents: paid - total, currency, label: 'Recorded excess payment' });
       if (paid !== null && scheduled > 0 && total > 0 && safe(paid + scheduled) !== null && paid + scheduled > total) issue('pending-excess', 'Scheduled payments could exceed the invoice',
         [`Invoice ${invoice.label} totals ${money(total, currency)}.`, `Settled ${money(paid, currency)} plus scheduled ${money(scheduled, currency)}.`], [invoice, ...cleared, ...queued], 'Ask the payment reviewer to verify the queue before releasing more funds.', 'Projected', { cents: Math.min(scheduled, paid + scheduled - total), currency, label: 'Additional projected excess' });
+    }
+
+    for (const charges of billedByOrder.values()) {
+      const { order } = charges[0];
+      const wanted = integer(order.fields.quantity);
+      const billed = safe(charges.reduce((sum, entry) => sum + entry.billed, 0));
+      if (charges.length > 1 && wanted !== null && billed !== null && charges.every(entry => entry.billed <= wanted) && billed > wanted) issue('cumulative-billed', 'Combined invoice quantities exceed the order',
+        [`${order.label}${order.fields.sku ? ` · ${order.fields.sku}` : ''} lists ${wanted} units.`, `${charges.length} linked invoices bill ${billed} units in total.`,
+          ...charges.map(entry => `${entry.invoice.label}: ${entry.billed} units.`)], [order, ...charges.map(entry => entry.invoice)], 'Check whether the invoices overlap and reconcile them against receipts or order amendments.');
+    }
+
+    for (const payment of payments) {
+      const candidates = invoiceRefs.get(ref(payment.fields.invoiceId)) ?? [];
+      const vendor = supplierKey(payment.fields.supplier);
+      const matched = vendor ? candidates.some(invoice => supplierKey(invoice.fields.supplier) === vendor) : candidates.length === 1;
+      if (!matched && (settled(payment.fields.status) || pending(payment.fields.status))) issue('unmatched-payment', 'Payment needs a matching invoice',
+        [`${payment.label} references ${payment.fields.invoiceId}.`, candidates.length ? 'The invoice reference is ambiguous or belongs to another recorded supplier.' : 'No invoice with this reference is saved in the register.'],
+        [payment, ...candidates], 'Verify the supplier and invoice reference against the bank or accounts-payable record.', 'Possible');
     }
 
     const invoiceAmounts = groupBy(invoices, item => {
@@ -279,59 +317,34 @@
         cents !== null && orderCurrency ? { cents, currency: orderCurrency, label: 'Order value associated with the discrepancy' } : null);
     }
 
-    const availableStock = (byType.get('material') ?? []).filter(record => !inactive(record.fields.status));
-    const stockByMaterial = groupBy(availableStock, item => materialKey(item.fields.material));
-    const today = new Date().toISOString().slice(0, 10);
-    const horizon = new Date(date(today) + 30 * 864e5).toISOString().slice(0, 10);
-    const planned = [];
     for (const order of orders) {
-      if (inactive(order.fields.status)) continue;
       const spec = specsBySku.get(ref(order.fields.sku));
       if (spec) link(order, spec, 'Order SKU');
-      const material = materialKey(order.fields.material || spec?.fields.material);
-      const length = mm(order.fields.length || spec?.fields.length);
-      if (!material || !length) continue;
-      for (const stock of stockByMaterial.get(material) ?? []) if (mm(stock.fields.length) >= length) link(order, stock, 'Material and cut length fit', 'Possible');
-      const due = date(order.fields.due);
-      if (due && due >= date(today) && due <= date(horizon)) planned.push(order);
     }
-    if (availableStock.length && planned.length) {
-      const plan = planMaterials([...planned, ...availableStock, ...records.filter(record => record.type === 'spec')], history, today, horizon, '3');
-      const shortages = plan.output?.findings.filter(item => /still needed/.test(item.title)) ?? [];
-      if (shortages.length) issue('offcut-shortfall', 'Saved offcuts may fall short of upcoming orders',
-        [...shortages.slice(0, 8).map(item => `${item.title}. ${item.detail}`), 'Uses orders due in 30 days, recorded offcuts and a 3 mm cutting allowance.'],
-        [...planned, ...availableStock], 'Check reserved or incoming stock and run a material plan with the actual cutting allowance before purchasing.', 'Projected');
+    const listingBySku = groupBy(byType.get('listing') ?? [], item => ref(item.fields.sku));
+    const proofBySku = groupBy(byType.get('packaging') ?? [], item => ref(item.fields.sku));
+    for (const [sku, proofs] of proofBySku) {
+      const listings = listingBySku.get(sku) ?? [];
+      const orderLines = (ordersBySku.get(sku) ?? []).filter(order => !inactive(order.fields.status));
+      const baseline = specsBySku.get(sku);
+      for (const document of [...listings, ...proofs]) orderLines.forEach(order => link(order, document, 'Item SKU'));
+      for (const proof of proofs) for (const listing of listings) {
+        link(listing, proof, 'Identical item SKU');
+        const differences = specs.filter(key => !baseline?.fields[key] && proof.fields[key] && listing.fields[key] && !globalThis.RelayEngine.compareValue(listing.fields[key], proof.fields[key]));
+        if (differences.length) issue('copy-proof-conflict', 'Product listing and packaging proof disagree',
+          differences.map(key => `${fieldLabels[key]}: listing “${listing.fields[key]}”, proof “${proof.fields[key]}”.`), [listing, proof, ...orderLines],
+          'Have the product owner confirm the correct value, then update the listing and proof before release.');
+      }
+    }
+    for (const [sku, listings] of listingBySku) if (!proofBySku.has(sku)) {
+      for (const order of (ordersBySku.get(sku) ?? []).filter(item => !inactive(item.fields.status))) {
+        listings.forEach(listing => link(order, listing, 'Item SKU'));
+      }
     }
     const rank = { Documented: 0, Projected: 1, Possible: 2 };
     issues.sort((a, b) => Number(Boolean(a.decision)) - Number(Boolean(b.decision)) || rank[a.certainty] - rank[b.certainty] || Number(Boolean(b.exposure)) - Number(Boolean(a.exposure)) || b.recurrence - a.recurrence || a.title.localeCompare(b.title));
     return { links: [...links.values()], issues, specsBySku };
   }
 
-  function planMaterials(records, history, from, through, kerf) {
-    const start = date(from), end = date(through);
-    if (start === null || end === null || start > end) return { error: 'Enter a valid start and end date.' };
-    const targets = records.filter(record => record.type === 'order' && !inactive(record.fields.status) && date(record.fields.due) !== null && date(record.fields.due) >= start && date(record.fields.due) <= end);
-    const baseline = approvedSpecs(records, history);
-    const stocks = records.filter(record => record.type === 'material' && !inactive(record.fields.status));
-    const jobs = [], stockRows = [], missingOrders = [];
-    const csv = values => values.map(value => `"${String(value).replace(/"/g, '""')}"`).join(',');
-    for (const order of targets) {
-      const f = order.fields, spec = baseline.get(ref(f.sku));
-      const material = materialKey(f.material || spec?.fields.material);
-      const length = mm(f.length || spec?.fields.length);
-      const units = integer(f.quantity), parts = integer(f.parts || spec?.fields.parts || '1');
-      if (!material || !length || !units || !parts || safe(units * parts) === null) { missingOrders.push(order.label); continue; }
-      jobs.push(csv([`${order.label} ${f.sku || ''}`.trim(), material, length, units * parts]));
-    }
-    for (const record of stocks) {
-      const f = record.fields, length = mm(f.length), count = integer(f.quantity || '1');
-      if (!length || !count) continue;
-      if (stockRows.length + count > 2000) return { error: 'This plan can compare up to 2,000 stock pieces. Narrow the active stock in Business records.' };
-      for (let index = 0; index < count; index += 1) stockRows.push(csv([count === 1 ? f.stockId : `${f.stockId}/${index + 1}`, materialKey(f.material), length]));
-    }
-    if (!jobs.length || !stockRows.length) return { error: `No cut plan can be calculated from the selected dates. ${!jobs.length ? 'Add orders with a due date, quantity and material dimensions.' : 'Add available offcuts.'}`, missingOrders };
-    return { output: globalThis.RelayEngine.run('recovery', [stockRows.join('\n'), jobs.join('\n'), kerf]), missingOrders, orders: targets.length };
-  }
-
-  globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, mm, types, fieldLabels, missing, makeRecord, scenario, costFor, assess, planMaterials, approvedSpecs, currencyOf });
+  globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, types, fieldLabels, missing, makeRecord, scenario, costFor, assess, approvedSpecs, currencyOf });
 })();

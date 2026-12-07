@@ -14,16 +14,15 @@
     status: ['payment status', 'order status', 'record status', 'state'], currency: ['ccy', 'currency code'],
     voltage: ['input voltage', 'rated voltage'], current: ['input current', 'rated current'], connector: ['plug', 'connection'], width: ['width', 'mount width'],
     weight: ['net weight', 'item weight', 'unit weight'], cable: ['cable', 'cord length'], pack: ['pack size', 'pack qty', 'units per pack', 'units per box'], barcode: ['ean', 'gtin', 'bar code', 'upc'],
-    warning: ['warning label', 'safety warning'], country: ['origin country', 'made in'], title: ['model name', 'item description', 'item name', 'description', 'product description', 'title'],
-    stockId: ['stock id', 'lot', 'lot number', 'offcut', 'remnant id', 'batch id'], material: ['alloy', 'stock material', 'material type'], length: ['length', 'length mm', 'cut length', 'piece length', 'blank length', 'stock length'], parts: ['cuts per unit', 'pieces per unit', 'parts per item']
+    warning: ['warning label', 'safety warning'], country: ['origin country', 'made in'], title: ['model name', 'item description', 'item name', 'description', 'product description', 'title']
   };
   const aliases = new Map(Object.keys(fieldLabels).flatMap(key => [key, fieldLabels[key], ...(aliasGroups[key] ?? [])].map(label => [normalize(label), key])));
   const marker = new RegExp(`^(${[...aliases.keys()].filter(key => key.length > 2).sort((a, b) => b.length - a.length).join('|')})\\.?[ \\t]+(.+)$`, 'i');
   const signals = {
     order: ['orderId', 'customer', 'due', 'quantity'], quote: ['quoteId', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays'],
     invoice: ['invoiceId', 'supplier', 'subtotal', 'tax', 'total'], payment: ['paymentId', 'invoiceId', 'amount', 'status'],
-    spec: ['sku', 'current', 'connector', 'width', 'material', 'length', 'parts'], listing: ['sku', 'title', 'weight', 'pack', 'cable'],
-    packaging: ['sku', 'barcode', 'country', 'pack', 'warning'], material: ['stockId', 'material', 'length', 'quantity']
+    spec: ['sku', 'current', 'connector', 'width', 'voltage'], listing: ['sku', 'title', 'weight', 'pack', 'cable'],
+    packaging: ['sku', 'barcode', 'country', 'pack', 'warning']
   };
   // Labelled documents provide character/token patterns. Structure and references supply independent evidence.
   const corpus = {
@@ -31,10 +30,9 @@
     quote: ['supplier quotation proposal commercial offer per unit price freight availability valid until lead time', 'proforma quote bid pricing dispatch delivery days quantity available unit rate shipping fee'],
     invoice: ['tax invoice accounts payable bill net amount total due taxable value grand total supplier issued', 'sales invoice remittance balance due invoice reference subtotal gst item charges amount payable'],
     payment: ['bank transfer receipt ledger transaction paid payment settled debit duplicate clearing beneficiary reference utr', 'payment advice accounts payable remittance transfer scheduled invoice settled reference settlement voucher status'],
-    spec: ['approved specification engineering drawing datasheet nominal design requirements tolerances dc connector mounting width component current', 'product spec technical specification manufacturing bom raw material blank length parts per unit approval controlled document'],
+    spec: ['approved specification engineering drawing datasheet nominal design requirements tolerances dc connector mounting width component current', 'product spec technical specification approved engineering revision electrical dimensions connector rating controlled document'],
     listing: ['product listing catalogue marketplace ecommerce online store listing features product copy shop weighs ships with pack size', 'catalog listing customer description merchandising includes cable weighs designed buy product details storefront'],
-    packaging: ['packaging proof approved artwork label carton box barcode warning origin print packaging lot gtin net contents', 'printed package outer label case packaging artwork barcode country of origin pack quantity warning prepress'],
-    material: ['stock inventory offcut leftovers remnants usable stock pieces length material aluminium steel scrap', 'offcut stock yard lots material leftover reuse remnant batch inventory available cut length blanks']
+    packaging: ['packaging proof approved artwork label carton box barcode warning origin print packaging lot gtin net contents', 'printed package outer label case packaging artwork barcode country of origin pack quantity warning prepress']
   };
   function features(value) {
     const text = normalize(value).slice(0, 12000);
@@ -47,9 +45,10 @@
     return vector;
   }
   const examples = Object.fromEntries(Object.entries(corpus).map(([kind, texts]) => [kind, texts.map(features)]));
+  const trainingVectors = Object.values(examples).flat();
   const frequency = new Map();
-  Object.values(examples).flat().forEach(vector => vector.forEach((_, key) => frequency.set(key, (frequency.get(key) ?? 0) + 1)));
-  const weight = key => 1 + Math.log(17 / (1 + (frequency.get(key) ?? 0)));
+  trainingVectors.forEach(vector => vector.forEach((_, key) => frequency.set(key, (frequency.get(key) ?? 0) + 1)));
+  const weight = key => 1 + Math.log((trainingVectors.length + 1) / (1 + (frequency.get(key) ?? 0)));
   function similarity(left, right) {
     let product = 0, a = 0, b = 0;
     left.forEach((value, key) => { const w = weight(key); a += (value * w) ** 2; product += value * (right.get(key) ?? 0) * w * w; });
@@ -84,7 +83,7 @@
   function put(fields, key, raw) {
     if (!key || !raw || fields[key]) return;
     const value = String(raw).trim();
-    const quantity = ['quantity', 'available', 'leadDays', 'parts'].includes(key);
+    const quantity = ['quantity', 'available', 'leadDays'].includes(key);
     fields[key] = quantity ? value.match(/^\d+(?=\s*(?:days?|units?|pcs?|pieces?)?$)/i)?.[0] ?? value : value;
     if (key === 'fees' && /^(?:free|included|none)$/i.test(value)) fields[key] = '0';
   }

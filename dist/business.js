@@ -3,7 +3,7 @@
   const core = globalThis.RelayImpact;
   const intake = globalThis.RelayIntake;
   const memory = globalThis.RelayMemory;
-  const views = { impact: 'Business impact', intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
+  const views = { desk: 'Order desk', impact: 'Business impact', intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
   const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open' };
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('relay-business') : null;
   let host;
@@ -115,10 +115,17 @@
     const result = doc.analysis;
     const title = [doc.input.name, doc.input.sheet].filter(Boolean).join(' · ');
     if (result.error) return `<div class="stage-document"><strong>${esc(title)}</strong>${info(result.error, 'warn')}</div>`;
+    const existing = new Map(data().records.map(record => [record.identity ?? record.id, record]));
     return `<div class="stage-document"><div class="stage-heading"><div><strong>${esc(title)}</strong><p>${esc(result.classification.certainty)}${result.classification.clues.length ? ` · Matched fields: ${esc(result.classification.clues.map(key => core.fieldLabels[key]).join(', '))}` : ''}</p></div><label>Record type<select data-intake-type="${index}">${typeOptions(result.kind)}</select></label></div>
       ${doc.automationId ? `<p class="muted-copy">Automation review · ${esc(doc.reasons.join(' '))}</p>` : ''}
       ${result.notes.map(note => `<p class="muted-copy">${esc(note)}</p>`).join('')}${result.classification.certainty === 'Review classification' && !doc.input.forced ? `<p class="muted-copy">Also consider ${result.classification.alternatives.map(kind => esc(core.types[kind].name.toLowerCase())).join(' or ')}. Confirm the type and fields before including this import.</p>` : ''}
-      ${result.candidates.map((item, row) => `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(item.missing.length ? `Missing ${item.missing.map(key => core.fieldLabels[key]).join(', ')}` : item.included ? 'Ready for review' : 'Excluded', item.missing.length ? 'amber' : item.included ? 'green' : 'muted')}</summary><form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div><div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`).join('') || '<p>No business rows were found.</p>'}</div>`;
+      ${result.candidates.map((item, row) => {
+        const saved = existing.get(item.record.identity ?? item.record.id);
+        const changes = saved ? Object.entries(item.record.fields).filter(([key, value]) => saved.fields[key] !== value) : [];
+        const status = item.missing.length ? `Missing ${item.missing.map(key => core.fieldLabels[key]).join(', ')}` : !item.included ? 'Excluded' : changes.length ? 'Updates saved record' : saved ? 'Already saved' : 'Ready for review';
+        const color = item.missing.length || changes.length ? 'amber' : item.included && !saved ? 'green' : 'muted';
+        return `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(status, color)}</summary>${changes.length ? `<div class="import-impact"><strong>Field changes if saved</strong><ul class="plain-list">${changes.map(([key, value]) => `<li>${esc(core.fieldLabels[key])} · ${esc(saved.fields[key] || 'Empty')} → ${esc(value)}</li>`).join('')}</ul></div>` : ''}<form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div><div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`;
+      }).join('') || '<p>No business rows were found.</p>'}</div>`;
   }
 
   function recordsPage(file) {
@@ -151,7 +158,7 @@
     const checked = record && (!['invoice', 'payment', 'quote'].includes(kind) || core.currencyOf(record.fields) === 'INR');
     const supplier = core.supplierKey(record?.fields.supplier);
     const transactions = supplier ? file.records.filter(item => core.supplierKey(item.fields.supplier) === supplier) : [];
-    return `<section class="panel business-panel" id="business-record-detail" tabindex="-1"><div class="panel-heading"><h2>${record ? `${esc(core.types[kind].name)} · ${esc(summary(record))}` : 'New business record'}</h2><div>${checked ? button('Open tool', 'run-legacy', `data-record-id="${esc(record.id)}"`) : ''}${record && !state.editing ? button('Edit record', 'edit-record') : ''}${button('Close', 'close-record')}</div></div><div class="business-body">
+    return `<section class="panel business-panel" id="business-record-detail" tabindex="-1"><div class="panel-heading"><h2>${record ? `${esc(core.types[kind].name)} · ${esc(summary(record))}` : 'New business record'}</h2><div>${record?.type === 'order' ? button('Open in order desk', 'open-desk', `data-record-id="${esc(record.id)}"`) : ''}${checked ? button('Open tool', 'run-legacy', `data-record-id="${esc(record.id)}"`) : ''}${record && !state.editing ? button('Edit record', 'edit-record') : ''}${button('Close', 'close-record')}</div></div><div class="business-body">
       ${state.editing ? `<form class="business-form edit-form" data-business-form="record-edit">${record ? '' : `<label>Record type<select id="new-record-type">${typeOptions(kind)}</select></label>`}<div class="record-fields">${editFields(kind, record?.fields ?? {})}</div><button class="button button-dark button-small">Save and check impact</button></form>` : `<dl class="field-readout">${Object.entries(record.fields).map(([key, value]) => `<div><dt>${esc(core.fieldLabels[key])}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`}
       ${record?.type === 'spec' && (record.approved ? `<p>${badge('Approved baseline', 'green')}</p>` : `<form class="business-form decision-form" data-business-form="approve-spec"><p class="muted-copy">Approve this revision to use it as the comparison baseline. Existing approvals remain active until then.</p><label>Reviewer<input name="author" maxlength="80" required></label><label>Approval note<input name="note" maxlength="500" required></label><button class="button button-outline button-small">Approve specification</button></form>`)}
       ${transactions.length ? `<h3 class="record-subheading">Supplier history</h3><p class="muted-copy">${transactions.filter(item => item.type === 'quote').length} quotes · ${transactions.filter(item => item.type === 'invoice').length} invoices · ${transactions.filter(item => item.type === 'payment').length} payment records</p>` : ''}
@@ -159,35 +166,51 @@
       ${history.length ? `<details class="record-revisions"><summary>Revision history</summary><ul class="plain-list">${history.map(event => `<li><strong>${esc(event.type)}</strong> · ${esc(new Date(event.at).toLocaleString())}${event.changed?.length ? ` · ${esc(event.changed.slice(0, 8).map(key => `${core.fieldLabels[key]}: ${event.record.fields[key] || 'cleared'}`).join(' · '))}` : ''}${event.note ? `<br>${esc(event.author)} · ${esc(event.note)}` : ''}</li>`).join('')}</ul></details>` : ''}</div></section>`;
   }
 
+  function deskPage(file) {
+    const entries = globalThis.RelayOrderDesk.build(file);
+    const chosen = entries.find(entry => entry.order.id === state.deskOrder) ?? entries[0];
+    const head = headline('Order desk', 'Track what each order line is waiting on, from quotes through invoice and packaging review.');
+    if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
+    const { order, stages, findings, ledger } = chosen;
+    const visibleStatus = status => badge(status, status === 'Review needed' ? 'amber' : status === 'Awaiting records' ? 'blue' : status === 'Closed' ? 'muted' : 'green');
+    return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Compare its quotes', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
+      <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
+      <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
+      <div class="business-columns desk-stages">${stages.map(stage => `<section class="panel business-panel"><div class="panel-heading"><h2>${esc(stage.title)}</h2>${visibleStatus(stage.status)}</div><div class="business-body">
+        ${stage.collected.length ? `<ul class="plain-list desk-links">${stage.collected.map(record => `<li>${esc(core.types[record.type].name)} ${recordLink(record.id, summary(record))}</li>`).join('')}</ul>` : '<p class="muted-copy">No matched records yet.</p>'}
+        ${stage.gaps.length ? `<p class="muted-copy">Waiting for ${esc(stage.gaps.join(', ').toLowerCase())}.</p>` : ''}${stage.issues.length ? `<p class="muted-copy">${stage.issues.length} open finding(s).</p>` : ''}</div></section>`).join('')}</div>
+      ${ledger.length ? `<section class="panel business-panel"><div class="panel-heading"><h2>Invoice and settlement totals</h2></div><div class="business-body"><div class="table-wrap"><table><thead><tr><th>Currency</th><th>Invoiced</th><th>Settled payments</th><th>Open balance</th><th>Excess paid</th></tr></thead><tbody>${ledger.map(entry => `<tr><td>${entry.currency}</td>${['invoiced','paid','open','excess'].map(key => `<td>${esc(core.money(entry[key], entry.currency))}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="muted-copy">Uses linked invoices and settled payments in the same currency. Open and excess amounts are calculated per invoice.</p></div></section>` : ''}
+      <section class="panel business-panel"><div class="panel-heading"><h2>Open findings for this order</h2></div><div class="business-body">${findings.length ? `<div class="auto-list">${findings.map(issue => `<article class="auto-queue-row"><div><h3>${esc(issue.title)}</h3><p>${esc(issue.evidence[0])}</p></div>${button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}"`)}</article>`).join('')}</div>` : '<p class="muted-copy">No open findings among the linked records.</p>'}</div></section>`;
+  }
+
+  function quotesFor(file, order) {
+    if (!order) return [];
+    const ids = new Set(impact(file).links.filter(link => link.confidence === 'Matched' && (link.a === order.id || link.b === order.id)).map(link => link.a === order.id ? link.b : link.a));
+    return file.records.filter(item => item.type === 'quote' && ids.has(item.id));
+  }
+
   function planningPage(file) {
     const orders = file.records.filter(record => record.type === 'order');
     const chosen = byId(file, state.planOrder) ?? orders[0];
-    const quotes = chosen ? file.records.filter(item => item.type === 'quote' && core.ref(item.fields.orderId) === core.ref(chosen.fields.orderId) && (!item.fields.sku || !chosen.fields.sku || core.ref(item.fields.sku) === core.ref(chosen.fields.sku))) : [];
-    const now = new Date(); const later = new Date(now); later.setDate(later.getDate() + 30);
-    return `${headline('Scenario planning', 'Compare supplier options and test material reuse before approving changes.')}
-      <div class="business-columns"><section class="panel business-panel"><div class="panel-heading"><h2>Supplier comparison</h2></div><div class="business-body">${chosen ? `<form class="business-form edit-form" data-business-form="scenario"><div class="record-fields"><label>Order line<select id="plan-order" name="order">${orders.map(record => option(record.id, `${summary(record)} ${record.fields.sku || ''}`, record.id === chosen.id)).join('')}</select></label><label>Units needed<input name="quantity" type="number" min="1" step="1" value="${esc(state.planQuantity ?? chosen.fields.quantity)}" required></label><label>Current quote<select name="quote">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planQuote ? state.planQuote === record.id : i === 0)).join('')}</select></label><label>Alternative quote<select name="alternative">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planAlternative ? state.planAlternative === record.id : i === 1)).join('')}</select></label><label>Order placement date<input name="start" type="date" value="${esc(state.planDate || now.toISOString().slice(0, 10))}" required></label></div><p class="muted-copy">Uses the saved prices and fees. Business-day quotes exclude weekends. Local holidays are outside this estimate.</p><button class="button button-dark button-small" ${quotes.length >= 2 ? '' : 'disabled'}>Compare scenarios</button>${quotes.length < 2 ? '<p class="muted-copy">Add two supplier quotes with the same purchase order and SKU.</p>' : ''}</form>` : '<p>Add a customer order and two comparable quotes to run a scenario.</p>'}${state.scenario ? scenarioReport(state.scenario) : ''}</div></section>
-      <section class="panel business-panel"><div class="panel-heading"><h2>Offcuts for upcoming orders</h2></div><div class="business-body"><form class="business-form edit-form" data-business-form="material-plan"><div class="record-fields"><label>Due from<input name="from" type="date" value="${esc(state.planFrom || now.toISOString().slice(0, 10))}" required></label><label>Due through<input name="through" type="date" value="${esc(state.planThrough || later.toISOString().slice(0, 10))}" required></label><label>Cutting loss (mm)<input name="kerf" type="number" min="0" step="any" value="${esc(state.planKerf ?? '3')}" required></label></div><p class="muted-copy">Uses order dimensions or the approved specification for each SKU. This plan does not reserve stock.</p><button class="button button-dark button-small">Match available offcuts</button></form>${state.materialPlan ? materialReport(state.materialPlan) : ''}</div></section></div>`;
+    const quotes = quotesFor(file, chosen);
+    const now = new Date();
+    return `${headline('Scenario planning', 'Compare price, capacity, delivery and order contribution from two supplier quotes.')}
+      <section class="panel business-panel"><div class="panel-heading"><h2>Supplier comparison</h2></div><div class="business-body">${chosen ? `<form class="business-form edit-form" data-business-form="scenario"><div class="record-fields"><label>Order line<select id="plan-order" name="order">${orders.map(record => option(record.id, `${summary(record)} ${record.fields.sku || ''}`, record.id === chosen.id)).join('')}</select></label><label>Units needed<input name="quantity" type="number" min="1" step="1" value="${esc(state.planQuantity ?? chosen.fields.quantity)}" required></label><label>Current quote<select name="quote">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planQuote ? state.planQuote === record.id : i === 0)).join('')}</select></label><label>Alternative quote<select name="alternative">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planAlternative ? state.planAlternative === record.id : i === 1)).join('')}</select></label><label>Order placement date<input name="start" type="date" value="${esc(state.planDate || now.toISOString().slice(0, 10))}" required></label></div><p class="muted-copy">Uses the saved prices and fees. Business-day quotes exclude weekends. Local holidays are outside this estimate.</p><button class="button button-dark button-small" ${quotes.length >= 2 ? '' : 'disabled'}>Compare scenarios</button>${quotes.length < 2 ? '<p class="muted-copy">Add two supplier quotes with the same purchase order and SKU.</p>' : ''}</form>` : '<p>Add a customer order and two comparable quotes to run a scenario.</p>'}${state.scenario?.version === file.version ? scenarioReport(state.scenario) : state.scenario ? '<p class="muted-copy">Records changed. Run the comparison again for current totals.</p>' : ''}</div></section>
+`;
   }
 
   function scenarioReport(report) {
     const { result, first, second } = report;
     const present = value => value ? core.money(value.cents, value.currency) : 'Not comparable';
     const days = value => value === null ? 'Unknown' : value > 0 ? `${value} day(s) late` : 'Within due date';
-    return `<div class="scenario-output"><strong>${result.difference ? `${esc(present({ ...result.difference, cents: Math.abs(result.difference.cents) }))} ${result.difference.cents > 0 ? 'more for the alternative' : result.difference.cents < 0 ? 'less for the alternative' : 'difference'}` : 'Cost difference unavailable'}</strong><div class="table-wrap"><table><thead><tr><th>Quote</th><th>Delivered cost</th><th>Shortfall</th><th>Lead time outcome</th></tr></thead><tbody>${[[first, result.first, result.quote], [second, result.second, result.alternative]].map(([record, cost, plan]) => `<tr><td>${esc(record.fields.supplier)}</td><td>${esc(present(cost))}</td><td>${plan.shortage === null ? 'Unknown' : plan.shortage}</td><td>${days(plan.daysLate)}</td></tr>`).join('')}</tbody></table></div></div>`;
-  }
-
-  function materialReport(plan) {
-    const note = plan.missingOrders?.length ? info(`Missing material requirements: ${plan.missingOrders.join(', ')}`, 'warn') : '';
-    if (plan.error) return `${info(plan.error, 'warn')}${note}`;
-    const output = plan.output;
-    return `<div class="scenario-output"><strong>${esc(output.summary)}</strong>${note}<ul class="plain-list">${output.findings.map(item => `<li><strong>${esc(item.title)}</strong> ${esc(item.detail)}</li>`).join('')}</ul>${output.data?.rows.length ? `<div class="table-wrap"><table><thead><tr>${output.data.columns.map(label => `<th>${esc(label)}</th>`).join('')}</tr></thead><tbody>${output.data.rows.filter(row => row[3] !== 'Unused').slice(0, 100).map(row => `<tr>${row.map(cell => `<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+    return `<div class="scenario-output"><strong>${result.difference ? `${esc(present({ ...result.difference, cents: Math.abs(result.difference.cents) }))} ${result.difference.cents > 0 ? 'more for the alternative' : result.difference.cents < 0 ? 'less for the alternative' : 'difference'}` : 'Cost difference unavailable'}</strong>${result.orderValue ? `<p>Order value for these units · ${esc(present(result.orderValue))}</p>` : ''}<div class="table-wrap"><table><thead><tr><th>Quote</th><th>Delivered cost</th><th>Shortfall</th><th>Lead time outcome</th><th>Estimated contribution</th></tr></thead><tbody>${[[first, result.first, result.quote], [second, result.second, result.alternative]].map(([record, cost, plan], index) => `<tr><td>${esc(record.fields.supplier)}</td><td>${esc(present(cost))}</td><td>${plan.shortage === null ? 'Unknown' : plan.shortage}</td><td>${days(plan.daysLate)}</td><td>${esc(present(result.contribution[index]))}</td></tr>`).join('')}</tbody></table></div><p class="muted-copy">Contribution uses order value less quoted delivered cost, before other costs and taxes.</p></div>`;
   }
 
   function render(view) {
     loaded();
     if (state.mode === 'work' && !state.data) return '<p role="status">Loading local business records…</p>';
     const file = data();
-    const content = view === 'impact' ? impactPage(file) : view === 'intake' ? intakePage() : view === 'records' ? recordsPage(file) : planningPage(file);
+    const content = view === 'desk' ? deskPage(file) : view === 'impact' ? impactPage(file) : view === 'intake' ? intakePage() : view === 'records' ? recordsPage(file) : planningPage(file);
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
@@ -233,8 +256,28 @@
       case 'mode':
         if (state.staged.length) { state.error = 'Save or clear the current import before switching workspaces.'; refresh(); return; }
         state.mode = state.mode === 'work' ? 'example' : 'work'; state.sample ??= memory.example();
-        Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null, materialPlan: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null }); refresh(); break;
+        Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null, deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null }); refresh(); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
+      case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
+      case 'desk-planning': Object.assign(state, { planOrder: element.dataset.recordId, planQuantity: null, planQuote: null, planAlternative: null, scenario: null }); host.navigate('planning'); break;
+      case 'desk-issue': {
+        state.openIssue = element.dataset.issueId;
+        state.issueFilter = 'Open';
+        host.navigate('impact');
+        setTimeout(() => [...document.querySelectorAll('[data-issue]')].find(item => item.dataset.issue === state.openIssue)?.scrollIntoView({ block: 'center' }), 60);
+        break;
+      }
+      case 'desk-export': {
+        const entry = globalThis.RelayOrderDesk.build(file).find(item => item.order.id === element.dataset.recordId);
+        if (!entry) break;
+        const heading = ['Order', 'SKU', 'Section', 'Status', 'Details'];
+        const row = (section, status, details) => [entry.order.label, entry.order.fields.sku ?? '', section, status, details];
+        const stages = entry.stages.map(stage => row(stage.title, stage.status, [stage.collected.map(summary).join(', '), stage.gaps.length ? `Waiting for ${stage.gaps.join(', ')}` : ''].filter(Boolean).join(' · ')));
+        const findings = entry.findings.map(issue => row(issue.title, issue.certainty, `${issue.evidence.join(' | ')} · ${issue.action}`));
+        const totals = entry.ledger.map(total => row('Invoice and settlement totals', total.currency, ['invoiced', 'paid', 'open', 'excess'].map(key => `${key}: ${core.money(total[key], total.currency)}`).join(' · ')));
+        host.export('relay-order-brief.csv', [heading, row('Order desk', entry.status, entry.order.fields.customer || ''), ...stages, ...totals, ...findings]);
+        break;
+      }
       case 'issue-filter': state.issueFilter = element.dataset.value; refresh(); break;
       case 'report': {
         const fields = ['Finding', 'Evidence status', 'Exposure type', 'Currency', 'Amount', 'Evidence', 'Recommended action', 'Case decision', 'Reviewer', 'Note'];
@@ -289,6 +332,7 @@
       refresh(); return true;
     }
     if (target.id === 'new-record-type') { state.newType = target.value; refresh(); return true; }
+    if (target.id === 'desk-order') { state.deskOrder = target.value; refresh(); return true; }
     if (target.id === 'plan-order') {
       Object.assign(state, { planOrder: target.value, planQuantity: null, planQuote: null, planAlternative: null, scenario: null }); refresh(); return true;
     }
@@ -341,13 +385,11 @@
       }
       case 'scenario': {
         const order = byId(file, values.order), first = byId(file, values.quote), second = byId(file, values.alternative), quantity = core.integer(values.quantity);
-        if (!order || !first || !second || first.id === second.id || !quantity) { state.error = 'Choose two different quotes and a positive whole quantity.'; refresh(); return; }
+        const allowed = new Set(quotesFor(file, order).map(record => record.id));
+        if (!order || !first || !second || first.id === second.id || !quantity || !allowed.has(first.id) || !allowed.has(second.id)) { state.error = 'Choose two different quotes for the selected order and a positive whole quantity.'; refresh(); return; }
         Object.assign(state, { planOrder: order.id, planQuantity: quantity, planQuote: first.id, planAlternative: second.id, planDate: values.start,
-          scenario: { result: core.scenario(order, first, second, quantity, values.start), first, second } }); refresh(); break;
+          scenario: { result: core.scenario(order, first, second, quantity, values.start), first, second, version: file.version } }); refresh(); break;
       }
-      case 'material-plan':
-        Object.assign(state, { planFrom: values.from, planThrough: values.through, planKerf: values.kerf,
-          materialPlan: core.planMaterials(file.records, file.events, values.from, values.through, values.kerf) }); refresh(); break;
     }
   }
 

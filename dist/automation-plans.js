@@ -141,35 +141,6 @@
     };
   }
 
-  function offcutRecommendation(records, events, orders, today, through, kerf) {
-    const stocks = records.filter(record => record.type === 'material' && active(record));
-    const eligibleOrders = orders.filter(order => {
-      const due = core.date(order.fields.due);
-      return due !== null && due >= core.date(today) && due <= core.date(through);
-    });
-    if (!stocks.length || !eligibleOrders.length) return null;
-    const specs = records.filter(record => record.type === 'spec');
-    const plan = core.planMaterials([...eligibleOrders, ...stocks, ...specs], events, today, through, String(kerf));
-    const output = plan.output;
-    const pieces = output?.metrics?.find(([key]) => key === 'Pieces allocated')?.[1] ?? 0;
-    const material = output?.metrics?.find(([key]) => key === 'Material reused')?.[1];
-    const allocated = output?.data?.rows?.filter(row => row[3] !== 'Unused') ?? [];
-    const notes = [
-      ...(plan.error ? [plan.error] : []),
-      ...(output?.status === 'Needs input' ? [output.summary] : []),
-      ...(output?.findings ?? []).slice(0, 7).map(item => item.detail),
-      ...(plan.missingOrders?.length ? [`Missing dimensions or material for ${plan.missingOrders.slice(0, 6).join(', ')}.`] : []),
-      `Planning window ${today} to ${through} with ${kerf} mm saw loss. Confirm usable stock and approve the plan before cutting.`
-    ];
-    return {
-      id: 'offcut:upcoming-orders', kind: 'offcut', title: 'Offcuts for upcoming orders',
-      summary: pieces > 0 ? `${material} reusable · ${count(pieces, 'piece')} allocated` : 'Check stock and order dimensions before planning cuts.',
-      reasons: notes, recordIds: [...eligibleOrders, ...stocks].map(record => record.id),
-      review, proposal: pieces > 0 ? 'Plan cuts' : 'Clarify', through, kerf,
-      metrics: output?.metrics ?? [], allocation: { columns: output?.data?.columns ?? [], rows: allocated.slice(0, 20), totalRows: allocated.length }
-    };
-  }
-
   /**
    * Compute review-only proposals from a workspace snapshot without changing records.
    * `today` can be supplied for a reproducible date. Counts include rows outside the preview cap.
@@ -181,8 +152,6 @@
     const today = visibleDate(start);
     const horizon = Number.isInteger(options.horizonDays) && options.horizonDays >= 1 && options.horizonDays <= 180 ? options.horizonDays : 30;
     const max = Number.isInteger(options.maxResults) && options.maxResults >= 1 && options.maxResults <= 100 ? options.maxResults : 12;
-    const through = visibleDate(start + horizon * day);
-    const kerf = Number.isFinite(options.kerf) && options.kerf >= 0 ? options.kerf : 3;
     const assessment = options.assessment ?? core.assess(records, events, file?.decisions ?? {}, file?.reviewHistory ?? []);
     const issues = followUps(assessment.issues, new Map(records.map(record => [record.id, record])), start);
     const orders = records.filter(record => record.type === 'order' && active(record));
@@ -206,9 +175,8 @@
         const po = core.ref(order.fields.orderId);
         return supplierRecommendation(order, matchingQuotes(order, byOrder.get(po) ?? [], orderCounts.get(po)), assessment.specsBySku.get(core.ref(order.fields.sku)), today);
       });
-    const offcut = offcutRecommendation(records, events, orders, today, through, kerf);
-    return { generatedFor: today, issues: issues.slice(0, max), recommendations: [...supplier.slice(0, max), ...(offcut ? [offcut] : [])],
-      counts: { issues: issues.length, supplier: supplier.length, offcut: Number(Boolean(offcut)) } };
+    return { generatedFor: today, issues: issues.slice(0, max), recommendations: supplier.slice(0, max),
+      counts: { issues: issues.length, supplier: supplier.length } };
   }
 
   globalThis.RelayAutomationPlans = Object.freeze({ build });

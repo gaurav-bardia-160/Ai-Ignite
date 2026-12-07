@@ -2,7 +2,7 @@
   'use strict';
 
   const storageKey = 'relay-cases-v2';
-  const checks = ['orders', 'quotes', 'compatibility', 'invoice', 'duplicate', 'recovery', 'listing', 'packaging'];
+  const checks = ['orders', 'quotes', 'compatibility', 'invoice', 'duplicate', 'listing', 'packaging'];
   const relationships = {
     'order-invoice': ['orders', 'invoice'], 'order-quote': ['orders', 'quotes'], 'invoice-duplicate': ['invoice', 'duplicate']
   };
@@ -67,7 +67,8 @@
     const saved = checks.filter(id => file.entries[id]).length;
     const reviews = checks.filter(id => file.entries[id]?.status === 'Review' && !file.reviews[id]).length +
       crossChecks(file).filter(item => !item.ok && !file.reviews[item.id]).length;
-    return { saved, reviews };
+    const completed = [...checks, ...Object.keys(relationships)].filter(id => file.reviews[id]).length;
+    return { saved, reviews, completed };
   }
 
   globalThis.RelayCase = Object.freeze({ checks, read, persist, save, crossChecks, totals });

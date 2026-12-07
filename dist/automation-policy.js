@@ -4,7 +4,7 @@
   const core = globalThis.RelayImpact;
   const intake = globalThis.RelayIntake;
   const strong = 'Strong structure match';
-  const supported = new Set(['order', 'quote', 'listing', 'packaging', 'material']);
+  const supported = new Set(['order', 'quote', 'listing', 'packaging']);
   const financial = new Set(['invoice', 'payment']);
   const clearOcr = 90;
   const quantity = value => (core.integer(value) ?? 0) > 0;
@@ -44,12 +44,6 @@
       case 'packaging':
         invalid(!core.ref(fields.sku) || !/^(?:\d{8}|\d{12,14})$/.test(fields.barcode ?? '') || !['voltage', 'warning', 'country', 'pack', 'weight'].some(key => present(fields[key])), 'A proof needs a SKU, a clear barcode, and at least one packaging attribute.');
         break;
-      case 'material': {
-        const length = core.mm(fields.length);
-        invalid(!core.ref(fields.stockId) || !present(fields.material) || !Number.isFinite(length) || length <= 0 || !quantity(fields.quantity), 'A stock reference, material, positive length, and positive piece count are needed.');
-        invalid(present(fields.status) && !['active', 'in stock', 'available', 'new', 'received'].includes(core.normalize(fields.status)), 'Review this stock status before saving.');
-        break;
-      }
     }
     invalid(present(fields.pack) && !quantity(fields.pack), 'Check that the pack quantity is a positive whole number.');
     return reasons;

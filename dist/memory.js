@@ -1,8 +1,35 @@
 (() => {
   'use strict';
   const impact = globalThis.RelayImpact;
-  const blank = () => ({ version: 0, records: [], events: [], decisions: {}, reviewHistory: [] });
+  const blank = () => ({ schema: 6, version: 0, records: [], events: [], decisions: {}, reviewHistory: [] });
   let database;
+
+  function currentWorkspace(file) {
+    if (file.schema >= 6) return file;
+    const accepted = record => Object.hasOwn(impact.types, record.type);
+    const prune = record => ({ ...record, fields: Object.fromEntries(impact.types[record.type].fields.filter(key => Object.hasOwn(record.fields, key)).map(key => [key, record.fields[key]])) });
+    const issueSupported = id => {
+      const members = id.slice(id.indexOf(':') + 1).split('::');
+      return members.every(member => Object.hasOwn(impact.types, member.split(':')[0]));
+    };
+    const previous = file.automation;
+    const supportedTicket = item => !item.analysis?.kind || Object.hasOwn(impact.types, item.analysis.kind);
+    const supportedPlan = item => item.id.startsWith('supplier:');
+    const excluded = {
+      records: file.records.filter(record => !accepted(record) || Object.keys(prune(record).fields).length !== Object.keys(record.fields).length),
+      events: file.events.filter(event => event.record && (!accepted(event.record) || Object.keys(prune(event.record).fields).length !== Object.keys(event.record.fields).length)),
+      decisions: Object.entries(file.decisions).filter(([id]) => !issueSupported(id)),
+      reviewHistory: file.reviewHistory.filter(item => !issueSupported(item.id)),
+      tickets: previous?.inbox?.filter(item => !supportedTicket(item)) ?? [],
+      plans: previous?.planReviews?.filter(item => !supportedPlan(item)) ?? []
+    };
+    return { ...file, schema: 6, historyArchive: { ...file.historyArchive, ...excluded },
+      records: file.records.filter(accepted).map(prune),
+      events: file.events.filter(event => !event.record || accepted(event.record)).map(event => event.record ? { ...event, record: prune(event.record), changed: event.changed?.filter(key => impact.types[event.record.type].fields.includes(key)) } : event),
+      decisions: Object.fromEntries(Object.entries(file.decisions).filter(([id]) => issueSupported(id))),
+      reviewHistory: file.reviewHistory.filter(item => issueSupported(item.id)),
+      ...(previous ? { automation: { ...previous, inbox: previous.inbox?.filter(supportedTicket) ?? [], planReviews: previous.planReviews?.filter(supportedPlan) ?? [] } } : {}) };
+  }
   function open() {
     database ??= new Promise((resolve, reject) => {
       const request = indexedDB.open('relay-business-v1', 1);
@@ -22,7 +49,8 @@
       let result, problem;
       request.onsuccess = () => {
         try {
-          const previous = request.result ?? blank();
+          const saved = request.result ?? blank();
+          const previous = key === 'work' ? currentWorkspace(saved) : saved;
           result = apply ? apply(previous) : previous;
           if (apply) store.put(result, key);
         } catch (error) { problem = error; tx.abort(); }
@@ -117,10 +145,9 @@
       ['invoice', { invoiceId: 'PC-994', supplier: 'Peak Components', orderId: 'PO-6014', quoteId: 'Q-448', sku: 'RAIL-24', quantity: '6', subtotal: '10300', tax: '1854', total: '12154', date: today }],
       ['payment', { paymentId: 'BANK-84', invoiceId: 'PC-994', supplier: 'Peak Components', amount: '12154', status: 'Settled', date: today }],
       ['payment', { paymentId: 'BANK-87', invoiceId: 'PC-994', supplier: 'Peak Components', amount: '12154', status: 'Scheduled', date: today }],
-      ['spec', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '1', barcode: '8901234567890', material: 'Aluminium', length: '300 mm', parts: '1' }],
+      ['spec', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '1', barcode: '8901234567890' }],
       ['listing', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '2' }],
-      ['packaging', { sku: 'RAIL-24', voltage: '12 V DC', pack: '1', barcode: '8901234567898' }],
-      ['material', { stockId: 'LOT-A9', material: 'Aluminum', length: '1000 mm', quantity: '2' }]
+      ['packaging', { sku: 'RAIL-24', voltage: '12 V DC', pack: '1', barcode: '8901234567898' }]
     ];
     const values = rows.map(([kind, fields]) => impact.makeRecord(kind, fields, 'Example records'));
     return approve(save(blank(), values), values[6].id, 'Example reviewer', 'Approved reference copy for the demonstration.');

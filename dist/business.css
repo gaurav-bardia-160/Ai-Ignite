@@ -94,6 +94,12 @@
 .auto-proposals .plain-list { font-size: .89rem; }
 .auto-proposals .plain-list .badge { margin-left: .2rem; }
 .automation-view .table-wrap { margin-top: 0; }
+.desk-summary { display: grid; grid-template-columns: minmax(12rem, 1.4fr) minmax(8.5rem, 1fr) auto; align-items: end; gap: .68rem; }
+.desk-summary p, .desk-links { color: var(--muted); font-size: .88rem; }
+.desk-summary > div:nth-child(2) { overflow-wrap: anywhere; }
+.desk-summary .badge { align-self: center; justify-self: start; }
+.desk-stages { gap: 0 .9rem; }
+@media (max-width: 620px) { .desk-summary { grid-template-columns: minmax(0, 1fr); align-items: start; } }
 button:disabled, .intake-drop:has(input:disabled) { opacity: .56; cursor: default; }
 @media (max-width: 990px) { .business-columns { grid-template-columns: 1fr; } .decision-form { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 570px) { .intake-inputs { grid-template-columns: 1fr; } .record-search { grid-template-columns: 1fr; } .business-head h1 { font-size: 1.88rem; } .business-stats .stat strong { font-size: 1.11rem; } .business-stats .stat { padding: .57rem .42rem; } .business-body { padding-inline: .72rem; } }

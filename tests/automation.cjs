@@ -14,8 +14,8 @@ const orderColumns = 'Purchase Order,Customer,SKU,Quantity,Needed By,Currency';
 const order = `${orderColumns}\nPO-K9001,Firefly Workshop,PLT-620,4,${due},INR`;
 const invoice = 'Invoice number,Vendor,Subtotal,Tax,Total,Currency\nVF-620,Firefly Supply,300.00,54.00,354.00,INR';
 const quote = `Quote number,Purchase order,SKU,Supplier,Available quantity,Unit price,Freight and fees,Lead days,Document date,Currency\nQU-622,PO-K9001,PLT-620,Harbour Foundry,10,90.25,75,3,${today},INR`;
-const material = 'Offcut ID,Material,Stock length,Quantity\nLOT-K900,Steel,900 mm,2';
-const laterMaterial = 'Offcut ID,Material,Stock length,Quantity\nLOT-K901,Steel,800 mm,3';
+const folderOrder = `${orderColumns}\nPO-K9200,Firefly Workshop,PLT-621,2,${due},INR`;
+const laterOrder = `${orderColumns}\nPO-K9201,Firefly Workshop,PLT-622,3,${due},INR`;
 const asFile = (name, text) => ({ name, mimeType: 'text/csv', buffer: Buffer.from(text) });
 
 function start() { return spawn(executable, ['--no-browser', '--workspace-port', port], { windowsHide: true, stdio: 'ignore' }); }
@@ -49,8 +49,8 @@ async function ready(process) {
     await page.goto(`${url}#automation`);
     await page.getByRole('heading', { name: 'Automation', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Try an example' }).click();
-    await page.locator('.auto-plan').filter({ hasText: 'Offcuts for upcoming orders' }).locator('summary').click();
-    await page.getByText('1,800 mm reusable · 6 pieces allocated').waitFor();
+    await page.locator('.auto-plan').filter({ hasText: 'Coastline Supply' }).locator('summary').click();
+    await page.getByText('₹10,320 delivered · 6 units · estimated within due date').waitFor();
     assert.equal(await page.getByRole('button', { name: 'Record decision' }).count(), 0);
     await page.getByRole('button', { name: 'Show working records' }).click();
     await page.getByLabel('Save clear new routine records automatically').check();
@@ -105,20 +105,20 @@ async function ready(process) {
       const writer = await file.createWritable();
       await writer.write(contents); await writer.close();
     }, { name, contents });
-    await addToFolder('stock-first.csv', material);
+    await addToFolder('order-first.csv', folderOrder);
     await delay(1650);
     await page.getByRole('button', { name: 'Choose folder' }).click();
     await page.getByText('Watching', { exact: true }).waitFor();
     const watches = audit.locator('tbody tr').filter({ hasText: 'Folder watch' });
     await watches.first().waitFor();
     assert.deepEqual((await audit.locator('tbody tr').first().locator('td').allTextContents()).slice(2), ['1', '0', '0', '0']);
-    await addToFolder('stock-next.csv', laterMaterial);
+    await addToFolder('order-next.csv', laterOrder);
     await watches.nth(1).waitFor({ timeout: 40000 });
     assert.deepEqual((await audit.locator('tbody tr').first().locator('td').allTextContents()).slice(2), ['1', '0', '1', '0']);
     assert.equal(await page.evaluate(async () => {
       const directory = await window.showDirectoryPicker();
-      return (await (await directory.getFileHandle('stock-next.csv')).getFile()).text();
-    }), laterMaterial);
+      return (await (await directory.getFileHandle('order-next.csv')).getFile()).text();
+    }), laterOrder);
     await page.getByRole('button', { name: 'Pause watch' }).click();
     await page.getByText('Paused', { exact: true }).waitFor();
     await page.reload();

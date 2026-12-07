@@ -75,8 +75,17 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.goto(`${url}#planning`);
     await page.getByRole('button', { name: 'Compare scenarios' }).click();
     await page.getByText('₹717 more for the alternative', { exact: true }).waitFor();
-    await page.getByRole('button', { name: 'Match available offcuts' }).click();
-    await page.getByText('1,800 mm allocated from offcuts', { exact: true }).waitFor();
+    await page.getByRole('columnheader', { name: 'Estimated contribution' }).waitFor();
+    await page.getByRole('cell', { name: '₹10,797', exact: true }).waitFor();
+    await page.goto(`${url}#desk`);
+    await page.getByRole('heading', { name: 'Order desk', exact: true }).waitFor();
+    await page.getByRole('heading', { name: 'Invoice and settlement totals' }).waitFor();
+    await page.screenshot({ path: join(__dirname, 'order-desk.png'), fullPage: true });
+    const brief = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export order brief' }).click();
+    assert.equal((await brief).suggestedFilename(), 'relay-order-brief.csv');
+    await page.locator('.auto-queue-row').filter({ hasText: 'Scheduled payments could exceed' }).getByRole('button', { name: 'Open finding' }).click();
+    await page.locator('details[open]').getByText('Scheduled payments could exceed the invoice', { exact: true }).waitFor();
     await page.screenshot({ path: join(__dirname, 'platform-planning.png'), fullPage: true });
     await page.getByRole('button', { name: 'Return to working records' }).click();
 
@@ -86,7 +95,7 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.locator('.stage-row').filter({ hasText: 'BL-792' }).waitFor();
     await page.getByLabel('Choose business files').setInputFiles(join(__dirname, 'business-unseen.xlsx'));
     await page.getByText('business-unseen.xlsx · Transfers', { exact: true }).waitFor();
-    await page.getByText('business-unseen.xlsx · Offcuts', { exact: true }).waitFor();
+    await page.getByText('business-unseen.xlsx · Customer Orders', { exact: true }).waitFor();
     await page.getByText('Projected impact of this import').waitFor();
     await page.getByRole('button', { name: 'Save 4 reviewed records' }).click();
     const payment = page.locator('.issue').filter({ hasText: 'Recorded payments exceed the invoice' });
@@ -127,6 +136,12 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Extract and validate' }).click();
     await page.getByText('Amounts reconcile', { exact: true }).waitFor();
     assert.equal(await page.getByText('Invoice date is missing', { exact: true }).count(), 0);
+    await page.goto(`${url}#intake`);
+    await page.getByLabel('Paste text').fill('Invoice no: BX-614\nSupplier: Box River\nInvoice date: 2026-12-04\nSubtotal: 200\nTax: 40\nTotal: 240');
+    await page.getByRole('button', { name: 'Analyse text' }).click();
+    await page.locator('.stage-row summary').filter({ hasText: 'BX-614' }).click();
+    await page.getByText('Invoice total · 236 → 240', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Clear inbox' }).click();
     console.log('Passed changed-record impact and two-way connection to the existing invoice tool.');
 
     const art = await context.newPage();
@@ -141,8 +156,18 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('heading', { name: 'Resolution workspace' }).waitFor();
     await page.setViewportSize({ width: 390, height: 850 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const migration = await page.evaluate(async () => {
+      const memory = globalThis.RelayMemory;
+      const previous = await memory.load('work');
+      const inactive = { id: 'disabled:old', type: 'disabled', fields: {}, label: 'Retired module input' };
+      await memory.write('work', () => ({ ...previous, schema: 5, records: [...previous.records, inactive] }));
+      const migrated = await memory.load('work');
+      return { saved: migrated.records.length, expected: previous.records.length, archived: migrated.historyArchive.records.some(record => record.id === inactive.id) };
+    });
+    assert.equal(migration.saved, migration.expected);
+    assert(migration.archived);
     assert.deepEqual(unexpected, []);
-    console.log('Passed offline photo classification, supplier and offcut scenarios, and mobile viewport.');
+    console.log('Passed offline photo classification, supplier scenarios, order brief export, linked findings, and mobile viewport.');
   } catch (error) {
     if (page) {
       console.error((await page.locator('main').innerText().catch(() => '')).slice(0, 3000));

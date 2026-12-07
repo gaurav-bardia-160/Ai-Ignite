@@ -1,14 +1,14 @@
 # Ai-Ignite · Relay Operations
 
-Relay is an offline Windows workspace for purchasing, invoice review, and quality checks. It links orders, supplier quotes, invoices, payments, specifications, listings, packaging, and material stock so changes can be reviewed across workflows.
+Relay is an offline Windows workspace for order extraction, supplier quote comparison, compatibility checks, invoice extraction, duplicate payment detection, listing audits, and packaging inspection. The Order desk connects those seven workflows to each saved order line.
 
 ## Run Relay
 
 1. Download [Relay Automation for Windows](outputs/Relay-Automation-Offline.exe?raw=true) and open the executable. Quit any older Relay instance from the Windows tray first.
 2. In Chrome, open **Automation** and choose a local intake folder. Relay checks it about every 30 seconds while the tab is open.
-3. Enable automatic saving if you want Relay to save clear new routine records. Financial records, specifications, revisions, and uncertain imports stay in review. Proposed supplier and material plans require sign-off.
+3. Enable automatic saving if you want Relay to save clear new routine records. Financial records, specifications, revisions, and uncertain imports stay in review. Proposed supplier plans require sign-off.
 
-Choose **Automation → Try an example** for a quick walkthrough. The eight individual workflow tools and **Business impact** are also available in the sidebar. The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
+Choose **Order desk → Try a linked example** to see missing evidence, invoice balances, and open findings for a sample order. Export an order brief or compare supplier prices, delivery dates, and estimated contribution. The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
 
 ## Build from source
 

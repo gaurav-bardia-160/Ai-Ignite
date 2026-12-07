@@ -54,7 +54,8 @@ async function stop(process) {
     await page.goto(url);
     await page.getByRole('heading', { name: 'Operations overview' }).waitFor();
     await page.getByText('No reviews pending').waitFor();
-    assert.equal(await page.locator('.tool-card').count(), 8);
+    assert.equal(await page.locator('.tool-card').count(), 7);
+    assert.equal(await page.getByText('Material recovery', { exact: true }).count(), 0);
     await page.screenshot({ path: join(__dirname, 'offline-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'Finance', exact: true }).click();
     assert.equal(await page.locator('.tool-card').count(), 4);
@@ -101,16 +102,16 @@ async function stop(process) {
     await page.getByLabel('Order message or document', { exact: true }).fill(order);
     await page.goto(`${url}#sample-case`);
     await page.getByRole('button', { name: 'Start walkthrough' }).click();
-    const steps = ['Order extraction', 'Quote comparison', 'Compatibility check', 'Invoice extraction', 'Duplicate payments', 'Material recovery', 'Listing audit', 'Packaging inspection'];
+    const steps = ['Order extraction', 'Quote comparison', 'Compatibility check', 'Invoice extraction', 'Duplicate payments', 'Listing audit', 'Packaging inspection'];
     for (const [index, title] of steps.entries()) {
       await page.getByRole('heading', { name: title, exact: true }).waitFor();
       assert.equal(await page.getByRole('button', { name: 'Save to case', exact: true }).count(), 0);
-      await page.getByRole('button', { name: index === 7 ? 'Finish walkthrough' : 'Next check' }).click();
+      await page.getByRole('button', { name: index === steps.length - 1 ? 'Finish walkthrough' : 'Next check' }).click();
     }
     await page.getByText('Sample walkthrough complete.').waitFor();
     await page.goto(`${url}#orders`);
     assert.equal(await page.getByLabel('Order message or document', { exact: true }).inputValue(), order);
-    console.log('Passed all eight walkthrough checks and verified sample isolation from working inputs.');
+    console.log('Passed the seven-step walkthrough and verified sample isolation from working inputs.');
 
     const fixture = await context.newPage();
     await fixture.setContent('<div id="label" style="font:36px Arial;display:inline-block;background:white;padding:34px"><div>Model: LAMP-24</div><div>Voltage: 12 V DC</div><div>Pack quantity: 1</div><div>Barcode: 8901234567898</div><div>Warning: Indoor use only</div></div>');

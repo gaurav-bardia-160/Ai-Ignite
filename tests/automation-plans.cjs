@@ -22,11 +22,7 @@ assert.deepEqual(supplier.cost, { cents: 1032000, currency: 'INR' });
 assert.deepEqual(supplier.specFieldsMatched, ['Voltage']);
 assert(supplier.reasons.some(reason => reason.includes('1 unit short')));
 
-const cut = result.recommendations.find(item => item.kind === 'offcut');
-assert.equal(cut.proposal, 'Plan cuts');
-assert.equal(cut.allocation.totalRows, 2);
-assert.equal(cut.allocation.columns[0], 'Offcut');
-assert.equal(cut.metrics.find(([key]) => key === 'Pieces allocated')[1], 6);
+assert.deepEqual(result.recommendations.map(item => item.kind), ['supplier']);
 assert(result.recommendations.every(item => item.review === 'Review required'));
 
 const issue = core.assess(demo.records, demo.events).issues.find(item => item.kind === 'pending-excess');
@@ -82,5 +78,5 @@ const missingSku = build(ambiguousQuotes, { today: fixedDate }).recommendations[
 assert.equal(missingSku.proposal, 'Clarify');
 assert.equal(missingSku.quoteId, undefined);
 
-assert.deepEqual(build(memory.blank(), { today: fixedDate }), { generatedFor: fixedDate, issues: [], recommendations: [], counts: { issues: 0, supplier: 0, offcut: 0 } });
-console.log('Automation planning checks passed: prioritisation, same-currency costs, stock and dates, approved specifications, offcut reuse, and review-only behavior.');
+assert.deepEqual(build(memory.blank(), { today: fixedDate }), { generatedFor: fixedDate, issues: [], recommendations: [], counts: { issues: 0, supplier: 0 } });
+console.log('Automation planning checks passed: prioritisation, same-currency costs, quoted capacity and dates, approved specifications, and review-only behavior.');
