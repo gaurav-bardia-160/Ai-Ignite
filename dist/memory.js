@@ -1,0 +1,130 @@
+(() => {
+  'use strict';
+  const impact = globalThis.RelayImpact;
+  const blank = () => ({ version: 0, records: [], events: [], decisions: {}, reviewHistory: [] });
+  let database;
+  function open() {
+    database ??= new Promise((resolve, reject) => {
+      const request = indexedDB.open('relay-business-v1', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('workspaces');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Close an older Relay tab, then reopen the workspace.'));
+    });
+    return database;
+  }
+  async function transaction(mode, key, apply) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('workspaces', mode);
+      const store = tx.objectStore('workspaces');
+      const request = store.get(key);
+      let result, problem;
+      request.onsuccess = () => {
+        try {
+          const previous = request.result ?? blank();
+          result = apply ? apply(previous) : previous;
+          if (apply) store.put(result, key);
+        } catch (error) { problem = error; tx.abort(); }
+      };
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = tx.onerror = () => reject(problem ?? tx.error ?? new Error('The local workspace could not be saved.'));
+    });
+  }
+  const load = mode => transaction('readonly', mode);
+  const write = (mode, apply) => transaction('readwrite', mode, apply);
+  const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].every(key => a[key] === b[key]);
+
+  function save(state, records, { replace = false, timestamp = new Date().toISOString() } = {}) {
+    const next = structuredClone(state);
+    const current = new Map(next.records.map(record => [record.id, record]));
+    const identities = new Map(next.records.map(record => [record.identity ?? record.id, record.id]));
+    let changed = false;
+    for (const incoming of records) {
+      const byIdentity = identities.get(incoming.identity ?? incoming.id);
+      const previous = replace ? current.get(incoming.id) : current.get(byIdentity ?? incoming.id);
+      if (replace && byIdentity && previous && byIdentity !== previous.id) throw new Error('Another record already uses this reference.');
+      const fields = previous && !replace ? { ...previous.fields, ...incoming.fields } : incoming.fields;
+      if (impact.missing(incoming.type, fields).length) throw new Error('Fill in each required record field before saving.');
+      if (previous && sameFields(previous.fields, fields)) continue;
+      if (current.size >= 3000 && !previous) throw new Error('The prototype workspace supports up to 3,000 active business records.');
+      const record = { ...incoming, id: previous?.id ?? incoming.id, fields, source: incoming.source || previous?.source || 'Manual entry',
+        updated: timestamp, revision: (previous?.revision ?? 0) + 1, approved: false };
+      current.set(record.id, record);
+      if (previous) identities.delete(previous.identity ?? previous.id);
+      identities.set(record.identity ?? record.id, record.id);
+      next.events.push({ type: previous ? 'Revised' : 'Added', at: timestamp, id: record.id, record,
+        changed: Object.keys(previous ? { ...previous.fields, ...fields } : fields).filter(key => previous?.fields[key] !== fields[key]) });
+      changed = true;
+    }
+    if (!changed) return state;
+    next.records = Array.from(current.values());
+    next.version += 1;
+    return next;
+  }
+
+  function approve(state, id, author, note) {
+    const record = state.records.find(item => item.id === id && item.type === 'spec');
+    if (!record || !author || !note) throw new Error('A reviewer and approval note are required.');
+    if (record.approved) return state;
+    const next = structuredClone(state);
+    const approved = { ...record, approved: true, updated: new Date().toISOString() };
+    next.records = next.records.map(item => item.id === id ? approved : item);
+    next.events.push({ type: 'Approved specification', at: approved.updated, id, record: approved, author, note });
+    next.version += 1;
+    return next;
+  }
+
+  function decide(state, id, signature, status, author, note) {
+    if (!author || !note || !['Confirmed', 'Dismissed', 'Action approved', 'Reopened'].includes(status)) throw new Error('Enter a reviewer and decision note.');
+    const current = impact.assess(state.records, state.events, state.decisions, state.reviewHistory).issues.find(item => item.id === id);
+    if (!current || current.signature !== signature) throw new Error('This finding changed. Review its latest evidence before recording a decision.');
+    const next = structuredClone(state);
+    const decision = { id, signature, status, author, note, at: new Date().toISOString(), kind: current.kind, title: current.title, supplier: current.supplier, evidence: current.evidence };
+    next.reviewHistory.push(decision);
+    if (status === 'Reopened') delete next.decisions[id];
+    else next.decisions[id] = decision;
+    next.version += 1;
+    return next;
+  }
+
+  function effect(before, after, touched) {
+    const earlier = impact.assess(before.records, before.events, before.decisions, before.reviewHistory);
+    const later = impact.assess(after.records, after.events, after.decisions, after.reviewHistory);
+    const ids = new Set([...touched, ...after.events.slice(before.events.length).map(event => event.id)]);
+    const neighbours = new Set(ids);
+    const direct = [...earlier.links, ...later.links].filter(link => ids.has(link.a) || ids.has(link.b));
+    direct.forEach(link => { neighbours.add(link.a); neighbours.add(link.b); });
+    for (const link of [...earlier.links, ...later.links]) if (neighbours.has(link.a) || neighbours.has(link.b)) {
+      // Limit impact to two relationships from the revised record.
+      if (direct.some(edge => edge.a === link.a || edge.b === link.a || edge.a === link.b || edge.b === link.b)) { neighbours.add(link.a); neighbours.add(link.b); }
+    }
+    const oldSignatures = new Map(earlier.issues.map(issue => [issue.id, issue.signature]));
+    const newSignatures = new Map(later.issues.map(issue => [issue.id, issue.signature]));
+    return { affected: after.records.filter(record => neighbours.has(record.id) && !ids.has(record.id)),
+      raised: later.issues.filter(issue => oldSignatures.get(issue.id) !== issue.signature),
+      cleared: earlier.issues.filter(issue => !newSignatures.has(issue.id)) };
+  }
+
+  function example() {
+    const due = new Date(); due.setDate(due.getDate() + 12);
+    const nextWeek = due.toISOString().slice(0, 10);
+    const today = new Date().toISOString().slice(0, 10);
+    const rows = [
+      ['order', { orderId: 'PO-6014', customer: 'Harbour Works', sku: 'RAIL-24', title: 'Workshop inspection rail', quantity: '6', unitPrice: '3400', due: nextWeek }],
+      ['quote', { quoteId: 'Q-448', orderId: 'PO-6014', sku: 'RAIL-24', supplier: 'Peak Components', available: '5', unitPrice: '1550.50', fees: '300', leadDays: '16', date: today, voltage: '12 V DC' }],
+      ['quote', { quoteId: 'Q-207', orderId: 'PO-6014', sku: 'RAIL-24', supplier: 'Coastline Supply', available: '9', unitPrice: '1695', fees: '150', leadDays: '4', date: today, voltage: '24 V DC' }],
+      ['invoice', { invoiceId: 'PC-994', supplier: 'Peak Components', orderId: 'PO-6014', quoteId: 'Q-448', sku: 'RAIL-24', quantity: '6', subtotal: '10300', tax: '1854', total: '12154', date: today }],
+      ['payment', { paymentId: 'BANK-84', invoiceId: 'PC-994', supplier: 'Peak Components', amount: '12154', status: 'Settled', date: today }],
+      ['payment', { paymentId: 'BANK-87', invoiceId: 'PC-994', supplier: 'Peak Components', amount: '12154', status: 'Scheduled', date: today }],
+      ['spec', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '1', barcode: '8901234567890', material: 'Aluminium', length: '300 mm', parts: '1' }],
+      ['listing', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '2' }],
+      ['packaging', { sku: 'RAIL-24', voltage: '12 V DC', pack: '1', barcode: '8901234567898' }],
+      ['material', { stockId: 'LOT-A9', material: 'Aluminum', length: '1000 mm', quantity: '2' }]
+    ];
+    const values = rows.map(([kind, fields]) => impact.makeRecord(kind, fields, 'Example records'));
+    return approve(save(blank(), values), values[6].id, 'Example reviewer', 'Approved reference copy for the demonstration.');
+  }
+
+  globalThis.RelayMemory = Object.freeze({ blank, load, write, save, approve, decide, effect, example });
+})();
