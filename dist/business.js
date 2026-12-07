@@ -3,8 +3,10 @@
   const core = globalThis.RelayImpact;
   const intake = globalThis.RelayIntake;
   const memory = globalThis.RelayMemory;
-  const views = { desk: 'Order desk', impact: 'Business impact', intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
-  const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open' };
+  const actions = globalThis.RelayActions;
+  const sourcing = globalThis.RelaySourcing;
+  const views = { desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
+  const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open', actionFilter: 'Active' };
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('relay-business') : null;
   let host;
   let loading;
@@ -80,7 +82,7 @@
     return `${headline('Business impact', 'Review problems across orders, suppliers, payments, and product records.')}
       <div class="stats business-stats" aria-label="Workspace totals">${[[open.length, 'Open findings'], [result.links.length, 'Record links'], [sum || '—', 'Recorded excess payments under review']].map(([value, label]) => `<div class="stat"><div><strong>${esc(value)}</strong><span>${label}</span></div></div>`).join('')}</div>
       ${changeNotice(file)}
-      <section class="panel business-panel"><div class="panel-heading"><h2>Resolution workspace</h2><div>${result.issues.length ? button('Export findings', 'report') : ''}<a class="button button-dark button-small" href="#intake">Import records</a></div></div>
+      <section class="panel business-panel"><div class="panel-heading"><h2>Resolution workspace</h2><div><a class="button button-outline button-small" href="#actions">Action queue</a>${result.issues.length ? button('Export findings', 'report') : ''}<a class="button button-dark button-small" href="#intake">Import records</a></div></div>
       <div class="business-body"><div class="issue-toolbar"><div class="filters" role="group" aria-label="Filter findings">${['Open', 'Reviewed', 'All'].map(value => `<button type="button" class="filter ${state.issueFilter === value ? 'active' : ''}" aria-pressed="${state.issueFilter === value}" data-business="issue-filter" data-value="${value}">${value}</button>`).join('')}</div><p>Estimates are listed per finding. Related amounts can overlap.</p></div>
       ${list.length ? `<div class="issue-list">${list.map(item => issueCard(item, file)).join('')}</div>` : `<div class="business-empty"><h3>${file.records.length ? 'No findings match this view' : 'Start with a document or spreadsheet'}</h3><p>${file.records.length ? 'Import more records or check a different review status.' : 'Import orders, invoices, quotes, or product records. Relay will propose links and show their consequences for review.'}</p></div>`}</div></section>`;
   }
@@ -89,8 +91,64 @@
     return `<details class="issue" ${state.openIssue === issue.id ? 'open' : ''} data-issue="${esc(issue.id)}"><summary><span><strong>${esc(issue.title)}</strong>${issue.exposure ? `<small>${esc(issue.exposure.label)} · ${esc(core.money(issue.exposure.cents, issue.exposure.currency))}</small>` : ''}</span>${badge(issue.decision?.status || issue.certainty, statusColor(issue.decision?.status || issue.certainty))}<span class="issue-caret" aria-hidden="true">›</span></summary><div class="issue-detail">
       <h3>Evidence</h3><ul class="plain-list">${issue.evidence.map(item => `<li>${esc(item)}</li>`).join('')}</ul><div class="linked-records">${issue.ids.map(id => recordLink(id, summary(byId(file, id)))).join('')}</div>
       <h3>Recommended action</h3><p>${esc(issue.action)}</p>
+      ${button('Track this action', 'open-action', `data-issue-id="${esc(issue.id)}"`)}
       ${issue.decision ? `<p class="review-record"><strong>${esc(issue.decision.status)} by ${esc(issue.decision.author)}</strong><br>${esc(issue.decision.note)}</p>` : ''}
-      <form class="business-form decision-form" data-business-form="decision" data-id="${esc(issue.id)}"><label>Decision<select name="status">${issue.decision ? option('Reopened', 'Reopen review', true) : ['Confirmed', 'Action approved', 'Dismissed'].map(value => option(value, value, false)).join('')}</select></label><label>Reviewer<input name="author" maxlength="80" required></label><label>Decision note<input name="note" maxlength="500" required></label><button class="button button-dark button-small">Save decision</button></form></div></details>`;
+      <form class="business-form decision-form" data-business-form="decision" data-id="${esc(issue.id)}" data-evidence="${esc(issue.signature)}" data-reviewed-at="${esc(issue.decision?.at)}"><label>Decision<select name="status">${issue.decision ? option('Reopened', 'Reopen review', true) : ['Confirmed', 'Action approved', 'Dismissed'].map(value => option(value, value, false)).join('')}</select></label><label>Reviewer<input name="author" maxlength="80" required></label><label>Decision note<input name="note" maxlength="500" required></label><button class="button button-dark button-small">Save decision</button></form></div></details>`;
+  }
+
+  function actionRows(file) {
+    return actions.build(file, { includeId: state.openAction }).filter(row => !state.actionOrder || row.orderIds.includes(state.actionOrder));
+  }
+
+  function visibleActions(rows) {
+    return rows.filter(row => (!state.actionOwner || row.task?.assignee === state.actionOwner) &&
+      (state.actionFilter === 'All' || (state.actionFilter === 'Overdue' ? row.overdue : state.actionFilter === 'Done' ? row.done : !row.done)));
+  }
+
+  function actionStatus(row) {
+    return row.changed ? 'Evidence changed' : row.task?.status ?? 'Unassigned';
+  }
+
+  function actionPage(file) {
+    const rows = actionRows(file);
+    const visible = visibleActions(rows);
+    const owners = [...new Set(rows.map(row => row.task?.assignee).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+    const order = byId(file, state.actionOrder);
+    const totals = [[rows.filter(row => !row.done).length, 'Active'], [rows.filter(row => row.overdue).length, 'Overdue'], [rows.filter(row => !row.task?.assignee && !row.done).length, 'Unassigned']];
+    return `${headline('Action queue', 'Assign follow-up work and track progress against the latest business findings.')}
+      <div class="stats business-stats action-stats" aria-label="Action totals">${totals.map(([value, name]) => `<div class="stat"><div><strong>${value}</strong><span>${name}</span></div></div>`).join('')}</div>
+      <section class="panel business-panel"><div class="panel-heading"><h2>${order ? esc([order.label, order.fields.sku].filter(Boolean).join(' · ')) : 'Follow-up actions'}</h2><div>${order ? button('Show all orders', 'all-actions') : ''}${visible.length ? button('Export actions', 'export-actions') : ''}</div></div>
+      <div class="business-body"><div class="issue-toolbar"><div class="filters" role="group" aria-label="Filter actions">${['Active', 'Overdue', 'Done', 'All'].map(value => `<button type="button" class="filter ${state.actionFilter === value ? 'active' : ''}" aria-pressed="${state.actionFilter === value}" data-business="action-filter" data-value="${value}">${value}</button>`).join('')}</div>
+      ${owners.length ? `<div class="business-form action-owner"><label>Assignee filter<select id="action-owner">${option('', 'Everyone', !state.actionOwner)}${owners.map(owner => option(owner, owner, state.actionOwner === owner)).join('')}</select></label></div>` : ''}</div>
+      ${visible.length ? `<div class="issue-list">${visible.map(row => actionCard(file, row)).join('')}</div>` : `<div class="business-empty"><h3>No actions in this view</h3><p>${rows.length ? 'Change the filters to see other actions.' : 'Open business findings appear here automatically.'}</p></div>`}</div></section>`;
+  }
+
+  function actionCard(file, row) {
+    const { issue, task } = row;
+    const status = actionStatus(row);
+    const nextStatus = row.changed && task?.status === 'Done' ? 'To do' : task?.status || 'To do';
+    const due = task ? task.due : row.suggestedDue;
+    const color = row.changed || row.overdue ? 'amber' : row.done ? 'green' : row.priority === 'Urgent' ? 'amber' : 'blue';
+    const sourceStatus = row.cleared ? 'Cleared after a record change' : issue.decision?.status || issue.certainty;
+    const links = [...new Set([...row.orderIds, ...issue.ids])].filter(id => byId(file, id)).map(id => recordLink(id, summary(byId(file, id))));
+    const audit = (task?.history ?? []).slice().reverse().map(entry => {
+      const when = new Date(entry.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+      return `<li><strong>${esc(entry.status)}</strong> · ${esc(entry.assignee || 'Unassigned')} · ${esc(when)}${entry.due ? ` · Due ${esc(entry.due)}` : ''}${entry.note ? `<p>${esc(entry.note)}</p>` : ''}</li>`;
+    });
+    const dueLabel = row.overdue ? 'Overdue since' : task ? 'Due' : 'Suggested due';
+    return `<details class="issue" data-action-row="${esc(row.id)}" ${state.openAction === row.id ? 'open' : ''}><summary><span><strong>${esc(issue.title)}</strong><small>${esc([row.priority, task?.assignee, due && `${dueLabel} ${due}`, row.cleared && 'Source cleared'].filter(Boolean).join(' · '))}</small></span>${badge(status, color)}<span class="issue-caret" aria-hidden="true">›</span></summary>
+      <div class="issue-detail"><p><strong>${esc(sourceStatus)}</strong> · ${esc(row.reason)}</p>${row.changed ? info('The evidence changed after this action was saved. Review it and record an update.', 'warn') : ''}
+      ${issue.exposure ? `<p>${esc(issue.exposure.label)} · <strong>${esc(core.money(issue.exposure.cents, issue.exposure.currency))}</strong></p>` : ''}
+      <ul class="plain-list">${issue.evidence.map(value => `<li>${esc(value)}</li>`).join('')}</ul><div class="linked-records">${links.join('')}</div>
+      <h3>Recommended action</h3><p>${esc(issue.action)}</p>
+      ${row.cleared ? '' : button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}" data-reviewed="${Boolean(issue.decision)}"`)}
+      <form class="business-form edit-form action-form" data-business-form="action" data-id="${esc(row.id)}" data-revision="${task?.revision ?? 0}" data-evidence="${esc(row.evidence)}" data-changed="${row.changed}">
+        <div class="record-fields"><label>Assignee<input name="assignee" maxlength="80" value="${esc(task?.assignee)}"></label>
+        <label>Follow-up due date<input name="due" type="date" value="${esc(due)}"></label>
+        <label>Action status<select name="status" data-action-status>${actions.statuses.map(value => option(value, value, value === nextStatus)).join('')}</select></label>
+        <label>Update note<input name="note" maxlength="500" ${row.changed || nextStatus === 'Done' ? 'required' : ''}></label></div>
+        <button class="button button-dark button-small">Save action</button></form>
+      ${audit.length ? `<details class="record-revisions"><summary>Action history</summary><ul class="plain-list">${audit.join('')}</ul></details>` : ''}</div></details>`;
   }
 
   function previewChanges(staged) {
@@ -173,7 +231,7 @@
     if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
     const { order, stages, findings, ledger } = chosen;
     const visibleStatus = status => badge(status, status === 'Review needed' ? 'amber' : status === 'Awaiting records' ? 'blue' : status === 'Closed' ? 'muted' : 'green');
-    return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Compare its quotes', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
+    return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
       <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
       <div class="business-columns desk-stages">${stages.map(stage => `<section class="panel business-panel"><div class="panel-heading"><h2>${esc(stage.title)}</h2>${visibleStatus(stage.status)}</div><div class="business-body">
@@ -191,12 +249,51 @@
 
   function planningPage(file) {
     const orders = file.records.filter(record => record.type === 'order');
-    const chosen = byId(file, state.planOrder) ?? orders[0];
+    const chosen = orders.find(record => record.id === state.planOrder) ?? orders[0];
     const quotes = quotesFor(file, chosen);
-    const now = new Date();
-    return `${headline('Scenario planning', 'Compare price, capacity, delivery and order contribution from two supplier quotes.')}
-      <section class="panel business-panel"><div class="panel-heading"><h2>Supplier comparison</h2></div><div class="business-body">${chosen ? `<form class="business-form edit-form" data-business-form="scenario"><div class="record-fields"><label>Order line<select id="plan-order" name="order">${orders.map(record => option(record.id, `${summary(record)} ${record.fields.sku || ''}`, record.id === chosen.id)).join('')}</select></label><label>Units needed<input name="quantity" type="number" min="1" step="1" value="${esc(state.planQuantity ?? chosen.fields.quantity)}" required></label><label>Current quote<select name="quote">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planQuote ? state.planQuote === record.id : i === 0)).join('')}</select></label><label>Alternative quote<select name="alternative">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planAlternative ? state.planAlternative === record.id : i === 1)).join('')}</select></label><label>Order placement date<input name="start" type="date" value="${esc(state.planDate || now.toISOString().slice(0, 10))}" required></label></div><p class="muted-copy">Uses the saved prices and fees. Business-day quotes exclude weekends. Local holidays are outside this estimate.</p><button class="button button-dark button-small" ${quotes.length >= 2 ? '' : 'disabled'}>Compare scenarios</button>${quotes.length < 2 ? '<p class="muted-copy">Add two supplier quotes with the same purchase order and SKU.</p>' : ''}</form>` : '<p>Add a customer order and two comparable quotes to run a scenario.</p>'}${state.scenario?.version === file.version ? scenarioReport(state.scenario) : state.scenario ? '<p class="muted-copy">Records changed. Run the comparison again for current totals.</p>' : ''}</div></section>
-`;
+    const head = headline('Scenario planning', 'Compare supplier quotes or find a split that can cover the order.');
+    if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
+    return `${head}<section class="panel business-panel"><div class="business-body desk-summary"><div class="business-form business-field"><label for="plan-order">Order line</label><select id="plan-order">${orders.map(record => option(record.id, [summary(record), record.fields.sku].filter(Boolean).join(' · '), record.id === chosen.id)).join('')}</select></div><div><strong>${esc(chosen.fields.customer || 'Customer not entered')}</strong><p>${esc(chosen.fields.quantity || 'Unknown')} units · Needed by ${esc(chosen.fields.due || 'date not entered')}</p></div></div></section>
+      ${allocationPanel(file, chosen, quotes)}
+      <section class="panel business-panel"><div class="panel-heading"><h2>Supplier comparison</h2></div><div class="business-body"><form class="business-form edit-form" data-business-form="scenario">
+      <input type="hidden" name="order" value="${esc(chosen.id)}"><div class="record-fields"><label>Units needed<input name="quantity" type="number" min="1" step="1" value="${esc(state.planQuantity ?? chosen.fields.quantity)}" required></label><label>Order placement date<input name="start" type="date" value="${esc(state.planDate || actions.today())}" required></label>
+      <label>Current quote<select name="quote">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planQuote ? state.planQuote === record.id : i === 0)).join('')}</select></label>
+      <label>Alternative quote<select name="alternative">${quotes.map((record, i) => option(record.id, `${summary(record)} · ${record.fields.supplier}`, state.planAlternative ? state.planAlternative === record.id : i === 1)).join('')}</select></label></div>
+      <p class="muted-copy">Uses the saved prices and fees. Business-day estimates exclude weekends and use no holiday calendar.</p><button class="button button-dark button-small" ${quotes.length >= 2 ? '' : 'disabled'}>Compare scenarios</button>${quotes.length < 2 ? '<p class="muted-copy">Add two supplier quotes with the same purchase order and SKU.</p>' : ''}</form>
+      ${state.scenario?.version === file.version ? scenarioReport(state.scenario) : state.scenario ? '<p class="muted-copy">Records changed. Run the comparison again for current totals.</p>' : ''}</div></section>`;
+  }
+
+  function allocationPanel(file, order, quotes) {
+    const input = state.allocationInput ?? {};
+    const included = input.ids ? new Set(input.ids) : null;
+    const output = state.allocation;
+    return `<section class="panel business-panel"><div class="panel-heading"><h2>Supplier allocation</h2>${output?.version === file.version && output.result.best ? button('Export allocation', 'export-allocation') : ''}</div><div class="business-body">
+      ${quotes.length ? `<form class="business-form edit-form" data-business-form="allocation"><input type="hidden" name="order" value="${esc(order.id)}">
+        <div class="record-fields allocation-fields"><label>Units to allocate<input name="quantity" type="number" min="1" step="1" value="${esc(input.quantity ?? order.fields.quantity)}" required></label>
+        <label>Placement date<input name="start" type="date" value="${esc(input.start ?? actions.today())}" required></label>
+        <div class="business-field"><label for="allocation-limit">Maximum suppliers</label><select id="allocation-limit" name="limit">${[1, 2, 3].map(n => option(n, n, n === (input.limit ?? 2))).join('')}</select></div></div>
+        <details class="allocation-quotes" ${quotes.length > sourcing.maxQuotes ? 'open' : ''}><summary>Choose quotes (${quotes.length})</summary>${quotes.length > 1 ? `<div class="allocation-selection">${button('Select all', 'allocation-select', 'data-value="all"')}${button('Clear selection', 'allocation-select')}</div>` : ''}<div class="allocation-checks">${quotes.map(record => `<label><input type="checkbox" name="quotes" value="${esc(record.id)}" ${!included || included.has(record.id) ? 'checked' : ''}><span>${esc(record.fields.supplier)} · ${esc(summary(record))}</span></label>`).join('')}</div></details>
+        <p class="muted-copy">Ranks plans by approved specification coverage, then delivered cost. Each supplier contributes one quote.</p>
+        <button class="button button-dark button-small">Find allocation</button></form>` : '<p class="muted-copy">Save a supplier quote with the order reference and SKU to build a plan.</p>'}
+      ${output?.version === file.version ? allocationReport(output.result) : output ? '<p class="muted-copy">Records changed. Run the allocation again for current totals.</p>' : ''}</div></section>`;
+  }
+
+  function allocationReport(result) {
+    const { best, single, saving, contribution } = result;
+    const used = new Set(best?.allocations.map(row => row.quote.id) ?? []);
+    const checks = result.offers.filter(offer => !used.has(offer.quote.id) && (offer.blocked.length || offer.available < result.quantity));
+    const money = cents => core.money(cents, best.cost.currency);
+    return `<div class="scenario-output allocation-output" aria-live="polite">
+      ${best ? `<strong>${esc(money(best.cost.cents))} estimated delivered · ${result.quantity} units · ${best.allocations.length} supplier${best.allocations.length === 1 ? '' : 's'}</strong>
+        ${saving > 0 ? `<p>${esc(money(saving))} less than the best single-supplier plan.</p>` : ''}
+        ${single && best.allocations.length > 1 ? `<p>Best single-supplier estimate · ${esc(single.allocations[0].quote.fields.supplier)} · ${esc(money(single.cost.cents))}</p>` : ''}
+        ${!single && best.allocations.length > 1 ? '<p>The selected quotes can cover the order together.</p>' : ''}
+        <div class="table-wrap"><table><thead><tr><th>Quote</th><th>Units</th><th>Unit price</th><th>Freight</th><th>Delivered cost</th><th>Estimated arrival</th></tr></thead><tbody>${best.allocations.map(row => `<tr>
+          <td>${recordLink(row.quote.id, `${row.quote.fields.supplier} · ${summary(row.quote)}`)}${row.caveats.length ? `<small>${esc(row.caveats.join(' · '))}</small>` : ''}</td><td>${row.units}</td><td>${esc(money(row.unit))}</td><td>${esc(money(row.fees))}</td><td>${esc(money(row.cost))}</td><td>${esc(row.eta)}</td></tr>`).join('')}</tbody></table></div>
+        ${contribution ? `<p>Estimated contribution · ${esc(money(contribution.cents))}</p>` : ''}
+        <p class="muted-copy">${!result.hasBaseline ? 'Confirm technical compatibility against an approved specification. ' : ''}Confirm stock and delivery before ordering. Estimates use listed costs and exclude holidays.</p>`
+        : `<strong>No allocation calculated</strong><ul class="plain-list">${result.problems.map(problem => `<li>${esc(problem)}</li>`).join('')}</ul>`}
+      ${checks.length ? `<details class="record-revisions"><summary>Quote checks (${checks.length})</summary><ul class="plain-list">${checks.slice(0, 24).map(offer => `<li>${recordLink(offer.quote.id, `${offer.quote.fields.supplier} · ${summary(offer.quote)}`)} · ${esc(offer.blocked.join(' · ') || `Can supply ${offer.available} of ${result.quantity} units on its own`)}</li>`).join('')}</ul>${checks.length > 24 ? '<p>Review a smaller quote selection to see the remaining checks.</p>' : ''}</details>` : ''}</div>`;
   }
 
   function scenarioReport(report) {
@@ -210,7 +307,7 @@
     loaded();
     if (state.mode === 'work' && !state.data) return '<p role="status">Loading local business records…</p>';
     const file = data();
-    const content = view === 'desk' ? deskPage(file) : view === 'impact' ? impactPage(file) : view === 'intake' ? intakePage() : view === 'records' ? recordsPage(file) : planningPage(file);
+    const content = { desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage }[view](file);
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
@@ -256,15 +353,49 @@
       case 'mode':
         if (state.staged.length) { state.error = 'Save or clear the current import before switching workspaces.'; refresh(); return; }
         state.mode = state.mode === 'work' ? 'example' : 'work'; state.sample ??= memory.example();
-        Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null, deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null }); refresh(); break;
+        Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null,
+          deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null, planDate: null, allocationInput: null, allocation: null,
+          actionOrder: '', actionOwner: '', openAction: '', actionFilter: 'Active' }); refresh(); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
       case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
-      case 'desk-planning': Object.assign(state, { planOrder: element.dataset.recordId, planQuantity: null, planQuote: null, planAlternative: null, scenario: null }); host.navigate('planning'); break;
+      case 'desk-planning': Object.assign(state, { planOrder: element.dataset.recordId, planQuantity: null, planQuote: null, planAlternative: null,
+        scenario: null, allocationInput: null, allocation: null }); host.navigate('planning'); break;
       case 'desk-issue': {
         state.openIssue = element.dataset.issueId;
-        state.issueFilter = 'Open';
+        state.issueFilter = element.dataset.reviewed === 'true' ? 'Reviewed' : 'Open';
         host.navigate('impact');
         setTimeout(() => [...document.querySelectorAll('[data-issue]')].find(item => item.dataset.issue === state.openIssue)?.scrollIntoView({ block: 'center' }), 60);
+        break;
+      }
+      case 'open-action': {
+        Object.assign(state, { openAction: element.dataset.issueId ?? '', actionOrder: element.dataset.recordId ?? '',
+          actionFilter: element.dataset.issueId ? 'All' : 'Active', actionOwner: '', notice: '', error: '' });
+        host.navigate('actions');
+        if (state.openAction) setTimeout(() => [...document.querySelectorAll('[data-action-row]')].find(item => item.dataset.actionRow === state.openAction)?.scrollIntoView({ block: 'start' }), 60);
+        break;
+      }
+      case 'action-filter': state.actionFilter = element.dataset.value; refresh(); break;
+      case 'all-actions': Object.assign(state, { actionOrder: '', actionOwner: '', openAction: '' }); refresh(); break;
+      case 'export-actions': {
+        const rows = visibleActions(actionRows(file));
+        host.export('relay-action-queue.csv', [['Finding', 'Priority', 'Action status', 'Assignee', 'Due', 'Order lines', 'Source status', 'Currency', 'Exposure amount', 'Recommended action', 'Latest note'],
+          ...rows.map(row => [row.issue.title, row.priority, actionStatus(row), row.task?.assignee ?? '', row.task?.due ?? '', row.orderIds.map(id => summary(byId(file, id))).join(' | '),
+            row.cleared ? 'Cleared' : row.issue.decision?.status || row.issue.certainty, row.issue.exposure?.currency ?? '',
+            row.issue.exposure ? row.issue.exposure.cents / 100 : '', row.issue.action, row.task?.note ?? ''])]);
+        break;
+      }
+      case 'export-allocation': {
+        const output = state.allocation;
+        if (output?.version !== file.version || !output.result.best) break;
+        const { cost, allocations } = output.result.best;
+        const order = byId(file, output.orderId);
+        const heading = ['Order', 'SKU', 'Placement date', 'Supplier', 'Quote', 'Units', 'Currency', 'Unit price', 'Freight', 'Delivered cost', 'Estimated arrival', 'Confirm before ordering'];
+        host.export('relay-supplier-allocation.csv', [heading, ...allocations.map(offer => [order.label, order.fields.sku, output.start,
+          offer.quote.fields.supplier, summary(offer.quote), offer.units, cost.currency, offer.unit / 100, offer.fees / 100, offer.cost / 100, offer.eta, offer.caveats.join(' | ')])]);
+        break;
+      }
+      case 'allocation-select': {
+        for (const input of element.closest('form').querySelectorAll('input[name="quotes"]')) input.checked = element.dataset.value === 'all';
         break;
       }
       case 'desk-export': {
@@ -333,15 +464,22 @@
     }
     if (target.id === 'new-record-type') { state.newType = target.value; refresh(); return true; }
     if (target.id === 'desk-order') { state.deskOrder = target.value; refresh(); return true; }
+    if (target.id === 'action-owner') { state.actionOwner = target.value; refresh(); return true; }
+    if (target.dataset.actionStatus !== undefined) {
+      target.form.elements.note.required = target.value === 'Done' || target.form.dataset.changed === 'true';
+      return true;
+    }
     if (target.id === 'plan-order') {
-      Object.assign(state, { planOrder: target.value, planQuantity: null, planQuote: null, planAlternative: null, scenario: null }); refresh(); return true;
+      Object.assign(state, { planOrder: target.value, planQuantity: null, planQuote: null, planAlternative: null, scenario: null,
+        allocationInput: null, allocation: null }); refresh(); return true;
     }
     return false;
   }
 
   function submit(form) {
     if (state.busy) return;
-    const values = Object.fromEntries(new FormData(form));
+    const formData = new FormData(form);
+    const values = Object.fromEntries(formData);
     const file = data();
     const action = form.dataset.businessForm;
     state.error = ''; state.notice = '';
@@ -378,10 +516,32 @@
         break;
       }
       case 'decision': {
-        const issue = impact(file).issues.find(item => item.id === form.dataset.id);
-        if (!issue) return;
-        commit(current => memory.decide(current, issue.id, issue.signature, values.status, values.author.trim(), values.note.trim()), () => { state.openIssue = issue.id; state.issueFilter = values.status === 'Reopened' ? 'Open' : 'Reviewed'; state.notice = 'Review decision saved to business memory.'; });
+        const { id, evidence, reviewedAt } = form.dataset;
+        commit(current => memory.decide(current, id, evidence, values.status, values.author.trim(), values.note.trim(), reviewedAt), () => { state.openIssue = id; state.issueFilter = values.status === 'Reopened' ? 'Open' : 'Reviewed'; state.notice = 'Review decision saved to business memory.'; });
         break;
+      }
+      case 'action': {
+        const { id, evidence, revision } = form.dataset;
+        state.openAction = id;
+        commit(current => actions.save(current, id, { ...values, evidence, revision: Number(revision) }), (before, after) => {
+          if ((values.status === 'Done' && state.actionFilter === 'Active') || state.actionFilter === 'Overdue') state.actionFilter = 'All';
+          if (state.actionOwner && state.actionOwner !== values.assignee.trim()) state.actionOwner = '';
+          state.notice = before === after ? 'Action was unchanged.' : 'Action saved locally.';
+        });
+        break;
+      }
+      case 'allocation': {
+        const order = byId(file, values.order);
+        if (order?.type !== 'order') { state.error = 'Select a saved order line.'; refresh(); break; }
+        const ids = formData.getAll('quotes');
+        const quotes = quotesFor(file, order).filter(record => ids.includes(record.id));
+        const lines = file.records.filter(record => record.type === 'order' && core.ref(record.fields.orderId) === core.ref(order.fields.orderId));
+        const baseline = core.approvedSpecs(file.records, file.events).get(core.ref(order.fields.sku));
+        const limit = Number(values.limit);
+        const result = sourcing.solve(order, quotes, baseline, { quantity: values.quantity, start: values.start, limit, allowUnspecifiedSku: lines.length === 1 });
+        state.allocationInput = { ids, quantity: values.quantity, start: values.start, limit };
+        state.allocation = { result, version: file.version, orderId: order.id, start: values.start };
+        refresh(); break;
       }
       case 'scenario': {
         const order = byId(file, values.order), first = byId(file, values.quote), second = byId(file, values.alternative), quantity = core.integer(values.quantity);

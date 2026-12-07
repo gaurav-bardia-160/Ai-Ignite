@@ -103,10 +103,11 @@
     return next;
   }
 
-  function decide(state, id, signature, status, author, note) {
+  function decide(state, id, signature, status, author, note, expectedReview) {
     if (!author || !note || !['Confirmed', 'Dismissed', 'Action approved', 'Reopened'].includes(status)) throw new Error('Enter a reviewer and decision note.');
     const current = impact.assess(state.records, state.events, state.decisions, state.reviewHistory).issues.find(item => item.id === id);
     if (!current || current.signature !== signature) throw new Error('This finding changed. Review its latest evidence before recording a decision.');
+    if (expectedReview !== undefined && expectedReview !== (current.decision?.at ?? '')) throw new Error('A review decision changed in another tab. Open the latest decision before continuing.');
     const next = structuredClone(state);
     const decision = { id, signature, status, author, note, at: new Date().toISOString(), kind: current.kind, title: current.title, supplier: current.supplier, evidence: current.evidence };
     next.reviewHistory.push(decision);
@@ -135,9 +136,13 @@
   }
 
   function example() {
-    const due = new Date(); due.setDate(due.getDate() + 12);
-    const nextWeek = due.toISOString().slice(0, 10);
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const start = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+    const inDays = days => new Date(start + days * 864e5).toISOString().slice(0, 10);
+    const today = inDays(0);
+    const nextWeek = inDays(12);
+    const kit = { orderId: 'PO-6031', sku: 'KIT-31', currency: 'INR' };
+    const offer = { ...kit, date: today, validThrough: inDays(9), connector: 'M12', leadDays: '3 business days' };
     const rows = [
       ['order', { orderId: 'PO-6014', customer: 'Harbour Works', sku: 'RAIL-24', title: 'Workshop inspection rail', quantity: '6', unitPrice: '3400', due: nextWeek }],
       ['quote', { quoteId: 'Q-448', orderId: 'PO-6014', sku: 'RAIL-24', supplier: 'Peak Components', available: '5', unitPrice: '1550.50', fees: '300', leadDays: '16', date: today, voltage: '12 V DC' }],
@@ -147,10 +152,16 @@
       ['payment', { paymentId: 'BANK-87', invoiceId: 'PC-994', supplier: 'Peak Components', amount: '12154', status: 'Scheduled', date: today }],
       ['spec', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '1', barcode: '8901234567890' }],
       ['listing', { sku: 'RAIL-24', title: 'Workshop inspection rail', voltage: '24 V DC', pack: '2' }],
-      ['packaging', { sku: 'RAIL-24', voltage: '12 V DC', pack: '1', barcode: '8901234567898' }]
+      ['packaging', { sku: 'RAIL-24', voltage: '12 V DC', pack: '1', barcode: '8901234567898' }],
+      ['order', { ...kit, customer: 'Apex Assembly', title: 'Fixture connection kit', quantity: '10', unitPrice: '730', due: inDays(16) }],
+      ['spec', { sku: kit.sku, connector: 'M12' }],
+      ['quote', { ...offer, quoteId: 'Q-631', supplier: 'Mason Industrial', available: '6', minQuantity: '2', unitPrice: '400', fees: '75' }],
+      ['quote', { ...offer, quoteId: 'Q-632', supplier: 'Tern Components', available: '4', minQuantity: '4', unitPrice: '415', fees: '55' }],
+      ['quote', { ...offer, quoteId: 'Q-633', supplier: 'Beacon Supply', available: '14', minQuantity: '1', unitPrice: '465', fees: '100' }]
     ];
     const values = rows.map(([kind, fields]) => impact.makeRecord(kind, fields, 'Example records'));
-    return approve(save(blank(), values), values[6].id, 'Example reviewer', 'Approved reference copy for the demonstration.');
+    return values.filter(record => record.type === 'spec').reduce((file, record) =>
+      approve(file, record.id, 'Example reviewer', 'Approved reference copy for the demonstration.'), save(blank(), values));
   }
 
   globalThis.RelayMemory = Object.freeze({ blank, load, write, save, approve, decide, effect, example });

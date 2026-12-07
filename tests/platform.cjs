@@ -77,6 +77,20 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByText('₹717 more for the alternative', { exact: true }).waitFor();
     await page.getByRole('columnheader', { name: 'Estimated contribution' }).waitFor();
     await page.getByRole('cell', { name: '₹10,797', exact: true }).waitFor();
+    await page.getByLabel('Order line', { exact: true }).selectOption({ label: 'PO-6031 · KIT-31' });
+    await page.getByRole('button', { name: 'Find allocation' }).click();
+    await page.getByText('₹4,190 estimated delivered · 10 units · 2 suppliers', { exact: true }).waitFor();
+    await page.getByText('₹560 less than the best single-supplier plan.', { exact: true }).waitFor();
+    const allocation = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export allocation' }).click();
+    assert.equal((await allocation).suggestedFilename(), 'relay-supplier-allocation.csv');
+    await page.screenshot({ path: join(__dirname, 'supplier-allocation.png'), fullPage: true });
+    await page.getByLabel('Maximum suppliers').selectOption('1');
+    await page.getByRole('button', { name: 'Find allocation' }).click();
+    await page.getByText('₹4,750 estimated delivered · 10 units · 1 supplier', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`${url}#desk`);
     await page.getByRole('heading', { name: 'Order desk', exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Invoice and settlement totals' }).waitFor();
@@ -102,6 +116,18 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await payment.locator('summary').click();
     assert((await payment.innerText()).includes('₹760.47'));
     assert((await payment.innerText()).includes('₹1,520.94'));
+    await payment.getByRole('button', { name: 'Track this action' }).click();
+    const action = page.locator('[data-action-row]').filter({ hasText: 'Recorded payments exceed the invoice' });
+    await action.getByLabel('Assignee', { exact: true }).fill('D. Clarke');
+    await action.getByLabel('Follow-up due date').fill('2025-01-01');
+    await action.getByLabel('Action status').selectOption('In progress');
+    await action.getByLabel('Update note').fill('Checking both transfers against bank records.');
+    await action.getByRole('button', { name: 'Save action' }).click();
+    await page.locator('main').getByText('Action saved locally.', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Overdue', exact: true }).click();
+    await action.locator('summary').first().getByText('In progress', { exact: true }).waitFor();
+    await page.screenshot({ path: join(__dirname, 'action-queue.png'), fullPage: true });
+    await action.getByRole('button', { name: 'Open finding' }).click();
     await payment.getByLabel('Reviewer', { exact: true }).fill('D. Clarke');
     await payment.getByLabel('Decision note').fill('Verified both transfers against the ledger. Escalated for reconciliation.');
     await payment.getByRole('button', { name: 'Save decision' }).click();
@@ -114,6 +140,13 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Reviewed', exact: true }).click();
     await page.locator('.issue').filter({ hasText: 'Recorded payments exceed the invoice' }).locator('summary').click();
     await page.getByText('Confirmed by D. Clarke').waitFor();
+    await payment.getByRole('button', { name: 'Track this action' }).click();
+    assert.equal(await action.getByLabel('Assignee', { exact: true }).inputValue(), 'D. Clarke');
+    await action.getByText('Action history', { exact: true }).click();
+    await action.getByText('Checking both transfers against bank records.', { exact: true }).waitFor();
+    const actionFile = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Export actions' }).click();
+    assert.equal((await actionFile).suggestedFilename(), 'relay-action-queue.csv');
     console.log('Passed unseen XLSX and text import, payment reconciliation, human review, CSV export and persistence after restart.');
 
     await page.goto(`${url}#records`);
@@ -123,6 +156,12 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Save and check impact' }).click();
     await page.getByText('Latest change impact').waitFor();
     await page.getByText(/Cleared after the change: Recorded payments exceed the invoice/).waitFor();
+    await page.goto(`${url}#actions`);
+    await action.getByText('Cleared after a record change', { exact: true }).waitFor();
+    await action.getByLabel('Action status').selectOption('Done');
+    await action.getByLabel('Update note').fill('Settlement reversal verified in the working records.');
+    await action.getByRole('button', { name: 'Save action' }).click();
+    await action.locator('summary').first().getByText('Done', { exact: true }).waitFor();
     await page.goto(`${url}#invoice`);
     await page.getByLabel('Invoice document', { exact: true }).fill('Supplier: Box River\nInvoice number: BX-614\nInvoice date: 2026-12-04\nSubtotal: 200\nTax: 36\nTotal: 236');
     await page.getByRole('button', { name: 'Extract and validate' }).click();
@@ -167,7 +206,7 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     assert.equal(migration.saved, migration.expected);
     assert(migration.archived);
     assert.deepEqual(unexpected, []);
-    console.log('Passed offline photo classification, supplier scenarios, order brief export, linked findings, and mobile viewport.');
+    console.log('Passed offline photo classification, supplier scenarios and allocation, tracked action persistence, order brief export, linked findings, and mobile viewport.');
   } catch (error) {
     if (page) {
       console.error((await page.locator('main').innerText().catch(() => '')).slice(0, 3000));

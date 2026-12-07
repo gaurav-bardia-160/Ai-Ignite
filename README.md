@@ -8,7 +8,11 @@ Relay is an offline Windows workspace for order extraction, supplier quote compa
 2. In Chrome, open **Automation** and choose a local intake folder. Relay checks it about every 30 seconds while the tab is open.
 3. Enable automatic saving if you want Relay to save clear new routine records. Financial records, specifications, revisions, and uncertain imports stay in review. Proposed supplier plans require sign-off.
 
-Choose **Order desk → Try a linked example** to see missing evidence, invoice balances, and open findings for a sample order. Export an order brief or compare supplier prices, delivery dates, and estimated contribution. The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
+Choose **Order desk → Try a linked example** to review invoice balances, missing evidence, and open findings. Select **PO-6031**, then **Plan suppliers → Find allocation** to see how Relay compares one supplier with a split across several. The estimate includes quoted stock, minimum lots, validity dates, lead times, approved specifications, and freight.
+
+The **Action queue** collects findings automatically. Assign an owner and deadline, record progress, and export the filtered queue. If the evidence changes after an action is closed, the action returns to the active queue with its history. Record decisions on the linked finding.
+
+The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
 
 ## Build from source
 

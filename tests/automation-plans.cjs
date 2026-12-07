@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-for (const name of ['engine', 'impact', 'memory', 'automation-plans']) require(`../dist/${name}.js`);
+for (const name of ['engine', 'impact', 'memory', 'sourcing', 'actions', 'automation-plans']) require(`../dist/${name}.js`);
 
 const core = globalThis.RelayImpact;
 const memory = globalThis.RelayMemory;
@@ -22,7 +22,12 @@ assert.deepEqual(supplier.cost, { cents: 1032000, currency: 'INR' });
 assert.deepEqual(supplier.specFieldsMatched, ['Voltage']);
 assert(supplier.reasons.some(reason => reason.includes('1 unit short')));
 
-assert.deepEqual(result.recommendations.map(item => item.kind), ['supplier']);
+const split = result.recommendations.find(item => item.title.includes('PO-6031'));
+assert.equal(split.proposal, 'Split allocation');
+assert.deepEqual(split.cost, { cents: 419000, currency: 'INR' });
+assert.deepEqual(split.allocations.map(({ units }) => units), [6, 4]);
+assert.equal(result.recommendations.length, 2);
+assert(result.recommendations.every(item => item.kind === 'supplier'));
 assert(result.recommendations.every(item => item.review === 'Review required'));
 
 const issue = core.assess(demo.records, demo.events).issues.find(item => item.kind === 'pending-excess');

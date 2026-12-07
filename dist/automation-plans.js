@@ -2,178 +2,94 @@
   'use strict';
 
   const core = globalThis.RelayImpact;
-  const { compareValue } = globalThis.RelayEngine;
+  const sourcing = globalThis.RelaySourcing;
+  const actions = globalThis.RelayActions;
   const day = 864e5;
   const review = 'Review required';
-  const approvalFields = ['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country'];
-  const closedStatuses = new Set(['closed', 'completed', 'delivered', 'expired', 'reversed', 'cancelled', 'canceled', 'fulfilled', 'rejected', 'used', 'void', 'withdrawn']);
-  const paymentIssues = new Set(['paid-excess', 'payment-currency', 'pending-excess']);
-  const currencyPatterns = {
-    INR: /(?:^|[^a-z])INR(?=[^a-z]|$)|₹|\bRs\.?\s*\d/i,
-    USD: /(?:^|[^a-z])USD(?=[^a-z]|$)|\$/i,
-    EUR: /(?:^|[^a-z])EUR(?=[^a-z]|$)|€/i,
-    GBP: /(?:^|[^a-z])GBP(?=[^a-z]|$)|£/i
-  };
-
-  const localDate = () => {
-    const now = new Date();
-    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-');
-  };
-  const visibleDate = value => new Date(value).toISOString().slice(0, 10);
-  const active = record => !closedStatuses.has(core.normalize(record.fields.status));
-  const label = record => record.label || record.fields.orderId || record.id;
-  const count = (value, singular, plural = `${singular}s`) => `${value} ${value === 1 ? singular : plural}`;
-
-  function prioritise(issue, records, today) {
-    const due = issue.ids.map(id => records.get(id)).filter(record => record?.type === 'order' && active(record))
-      .map(record => core.date(record.fields.due)).filter(value => value !== null);
-    const nextDue = due.length ? Math.min(...due) : null;
-    const near = nextDue !== null && nextDue <= today + 3 * day;
-    if (paymentIssues.has(issue.kind)) return { level: 0, priority: 'Urgent', reason: 'Review payment reconciliation before releasing funds.' };
-    if (near) return { level: 1, priority: 'High', reason: nextDue < today ? 'A linked order is overdue.' : `A linked order is due ${visibleDate(nextDue)}.` };
-    if (issue.recurrence > 0) return { level: 1, priority: 'High', reason: `${count(issue.recurrence, 'prior confirmed occurrence')} of this pattern.` };
-    if (issue.certainty === 'Documented') return { level: 1, priority: 'High', reason: 'The saved records contain a documented discrepancy.' };
-    return { level: 2, priority: 'Routine', reason: issue.certainty === 'Projected' ? 'Confirm the assumptions before acting on this projection.' : 'Verify the relationship against the source records.' };
-  }
-
-  function followUps(issues, byId, today) {
-    return issues.filter(issue => !issue.decision).map(issue => {
-      const { level, priority, reason } = prioritise(issue, byId, today);
-      return {
-        id: issue.id, kind: issue.kind, title: issue.title, action: issue.action, certainty: issue.certainty,
-        exposure: issue.exposure, evidence: issue.evidence, ids: issue.ids, recordIds: issue.ids, priority, reason, level
-      };
-    }).sort((a, b) => a.level - b.level || a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
-      .map(({ level, ...item }) => item);
-  }
-
-  function declaredCurrency(fields) {
-    const source = [fields.currency, fields.total, fields.unitPrice, fields.fees].filter(Boolean).join(' ');
-    const explicit = String(fields.currency ?? '').trim().toUpperCase();
-    const found = Object.keys(currencyPatterns).filter(code => currencyPatterns[code].test(source));
-    if (found.length > 1 || explicit && !Object.hasOwn(currencyPatterns, explicit)) return null;
-    return found[0];
-  }
+  const dateLabel = value => new Date(value).toISOString().slice(0, 10);
+  const count = (value, singular) => value + ' ' + singular + (value === 1 ? '' : 's');
 
   function matchingQuotes(order, candidates, lineCount) {
     const sku = core.ref(order.fields.sku);
     return candidates.filter(quote => {
-      const quotedSku = core.ref(quote.fields.sku);
-      return sku && quotedSku ? sku === quotedSku : lineCount === 1;
+      const item = core.ref(quote.fields.sku);
+      return sku && item ? sku === item : lineCount === 1;
     });
   }
 
-  function testQuote(order, quote, baseline, quantity, today, currency) {
-    const goods = quote.fields;
-    const reasons = [];
-    const quotedDate = core.date(goods.date);
-    if (quotedDate === null || quotedDate > core.date(today)) reasons.push('quote date needs verification');
-    const quoteCurrency = declaredCurrency(goods);
-    const scenarioQuote = quoteCurrency ? { ...quote, fields: { ...goods, currency: quoteCurrency } } : quote;
-    const terms = core.scenario(order, scenarioQuote, scenarioQuote, quantity, today);
-    if (terms.quote.shortage === null) reasons.push('availability missing');
-    else if (terms.quote.shortage > 0) reasons.push(`${count(terms.quote.shortage, 'unit')} short`);
-    if (terms.quote.daysLate === null) reasons.push('delivery date unavailable');
-    else if (terms.quote.daysLate > 0) reasons.push(`${count(terms.quote.daysLate, 'day')} late`);
-    if (quoteCurrency === null || !terms.first) reasons.push('unit price, shipping fee or currency needs verification');
-    else if (currency && terms.first.currency !== currency) reasons.push(`currency differs from the order (${terms.first.currency})`);
-    const required = approvalFields.filter(key => baseline?.fields[key]);
-    const matched = [];
-    const missing = [];
-    const differences = [];
-    for (const key of required) {
-      if (!goods[key]) missing.push(core.fieldLabels[key]);
-      else if (compareValue(baseline.fields[key], goods[key])) matched.push(core.fieldLabels[key]);
-      else differences.push(core.fieldLabels[key]);
-    }
-    if (differences.length) reasons.push(`does not match approved ${differences.join(', ').toLowerCase()}`);
-    return { quote, reasons, matched, missing, cost: terms.first, quotedDate, available: core.integer(goods.available) };
-  }
-
-  function supplierRecommendation(order, quotes, baseline, today) {
+  function supplierRecommendation(order, quotes, baseline, today, lineCount) {
     const f = order.fields;
-    const quantity = core.integer(f.quantity);
-    const currency = declaredCurrency(f);
-    const title = `${label(order)}${f.sku ? ` · ${f.sku}` : ''}`;
-    const id = `supplier:${order.id}`;
-    const due = core.date(f.due);
-    const requirements = [];
-    if (!quantity) requirements.push('Record the required quantity.');
-    if (due === null) requirements.push('Record the order due date.');
-    if (currency === null) requirements.push('Verify the order currency.');
-    if (requirements.length || !quotes.length) {
-      return { id, kind: 'supplier', title: `${title} · Prepare a quote comparison`,
-        summary: 'A supplier selection needs more information.', reasons: requirements.concat(quotes.length ? [] : ['Add a supplier quote linked to this purchase order and SKU.']),
-        recordIds: [order.id], review, orderId: order.id, proposal: 'Clarify', due: f.due || null };
+    const title = [order.label || f.orderId, f.sku].filter(Boolean).join(' · ');
+    const recordIds = [...new Set([order.id, ...quotes.map(quote => quote.id), ...(baseline ? [baseline.id] : [])])];
+    const common = { id: 'supplier:' + order.id, kind: 'supplier', recordIds, review, orderId: order.id, due: f.due || null };
+    const result = sourcing.solve(order, quotes, baseline, { start: today, allowUnspecifiedSku: lineCount === 1 });
+    const chosen = new Set(result.best?.allocations.map(offer => offer.quote.id) ?? []);
+    const reasons = result.offers.filter(offer => !chosen.has(offer.quote.id)).flatMap(offer => {
+      const blockers = [...offer.blocked];
+      if (offer.available !== null && offer.available < result.quantity) blockers.push(count(result.quantity - offer.available, 'unit') + ' short on its own');
+      return blockers.length ? [offer.quote.fields.supplier + ' · ' + blockers.join(', ') + '.'] : [];
+    }).slice(0, 5);
+    if (!result.best) {
+      return { ...common, title: title + ' · Verify supplier options', summary: result.problems[0],
+        reasons: [...result.problems, ...reasons], proposal: 'Clarify' };
     }
 
-    const tested = quotes.map(quote => testQuote(order, quote, baseline, quantity, today, currency));
-    const eligible = tested.filter(candidate => !candidate.reasons.length);
-    const reasons = tested.filter(candidate => candidate.reasons.length).slice(0, 5)
-      .map(candidate => `${candidate.quote.fields.supplier} · ${candidate.reasons.join(', ')}.`);
-    const shortlistedCurrencies = new Set(eligible.map(candidate => candidate.cost.currency));
-    if (!eligible.length || shortlistedCurrencies.size > 1) {
-      return { id, kind: 'supplier', title: `${title} · Verify supplier options`,
-        summary: !eligible.length ? 'The available quotes need clarification before selection.' : 'Eligible quotes use different currencies.',
-        reasons: shortlistedCurrencies.size > 1 ? ['Confirm the comparison currency or request like-for-like quotes.', ...reasons] : reasons,
-        recordIds: [order.id, ...quotes.map(quote => quote.id)], review, orderId: order.id, proposal: 'Clarify', due: f.due };
+    const { allocations, cost } = result.best;
+    const landed = core.money(cost.cents, cost.currency);
+    const units = count(result.quantity, 'unit');
+    const split = allocations.length > 1;
+    const due = dateLabel(core.date(f.due));
+    const detail = [landed + ' estimated delivered for ' + units + ' when placed ' + today + ', due ' + due + '.'];
+    if (result.saving > 0) detail.push(core.money(result.saving, cost.currency) + ' below the best single supplier with equivalent specification coverage.');
+    else if (split && !result.single) detail.push('The selected quotes cover the order together within the stated terms.');
+    for (const allocation of allocations) {
+      const supplier = allocation.quote.fields.supplier;
+      detail.push(supplier + ' (' + allocation.quote.label + ') · ' + count(allocation.units, 'unit') + ' · ' +
+        core.money(allocation.cost, cost.currency) + ' including freight · estimated ' + allocation.eta + '.');
+      if (allocation.matched.length) detail.push(supplier + ' matches approved ' + allocation.matched.join(', ') + '.');
+      if (allocation.caveats.length) detail.push(supplier + ' · ' + allocation.caveats.join(' · ') + '.');
     }
-
-    eligible.sort((a, b) => b.matched.length - a.matched.length || a.cost.cents - b.cost.cents || b.quotedDate - a.quotedDate || a.quote.id.localeCompare(b.quote.id));
-    const preferred = eligible[0];
-    const sameEvidence = eligible.filter(candidate => candidate.matched.length === preferred.matched.length);
-    const landed = core.money(preferred.cost.cents, preferred.cost.currency);
-    const detail = [
-      `${count(quantity, 'unit')} needed and ${preferred.available} available on the recorded quote. Estimated delivery meets ${visibleDate(due)} when ordered ${today}.`,
-      `${landed} delivered for ${count(quantity, 'unit')} using quoted prices and fees. ${sameEvidence.length > 1 ? `Lowest cost among ${count(sameEvidence.length, 'eligible quote')} with equivalent specification coverage.` : 'Best-ranked quote on the recorded evidence.'}`
-    ];
-    if (preferred.matched.length) detail.push(`Approved fields matched: ${preferred.matched.join(', ')}.`);
-    if (preferred.missing.length) detail.push(`Ask the supplier to confirm: ${preferred.missing.join(', ')}.`);
-    if (!baseline || (!preferred.matched.length && !preferred.missing.length)) detail.push('Check technical compatibility against an approved specification before ordering.');
-    if (declaredCurrency(preferred.quote.fields) === undefined) detail.push('The quote has no currency label. Relay uses INR for the estimate.');
-    detail.push('Confirm quote validity and stock with the supplier. Local holidays are outside the delivery estimate.', ...reasons);
-    return {
-      id, kind: 'supplier', title: `${title} · ${preferred.quote.fields.supplier}`,
-      summary: `${landed} delivered · ${count(quantity, 'unit')} · estimated within due date`,
-      reasons: detail, recordIds: [...new Set([order.id, preferred.quote.id, ...(baseline ? [baseline.id] : []), ...tested.map(candidate => candidate.quote.id)])],
-      review, orderId: order.id, quoteId: preferred.quote.id, proposal: 'Shortlist', due: f.due,
-      cost: preferred.cost, quantity, supplier: preferred.quote.fields.supplier, specFieldsMatched: preferred.matched, specFieldsMissing: preferred.missing
-    };
+    if (!result.hasBaseline) detail.push('Confirm compatibility against an approved specification before ordering.');
+    detail.push('Confirm stock and delivery with the suppliers. Business-day estimates exclude weekends and use no holiday calendar.', ...reasons);
+    const preferred = allocations[0];
+    return { ...common, title: title + ' · ' + (split ? 'Split across ' + count(allocations.length, 'supplier') : preferred.quote.fields.supplier),
+      summary: landed + ' delivered · ' + units + ' · estimated within due date', reasons: detail, proposal: split ? 'Split allocation' : 'Shortlist',
+      cost, quantity: result.quantity, ...(split ? {
+        allocations: allocations.map(offer => ({ quoteId: offer.quote.id, supplier: offer.quote.fields.supplier, units: offer.units, cents: offer.cost, delivery: offer.eta }))
+      } : { quoteId: preferred.quote.id, supplier: preferred.quote.fields.supplier, specFieldsMatched: preferred.matched, specFieldsMissing: preferred.missing }) };
   }
 
-  /**
-   * Compute review-only proposals from a workspace snapshot without changing records.
-   * `today` can be supplied for a reproducible date. Counts include rows outside the preview cap.
-   */
+  // Generate review-only proposals from the current workspace snapshot.
   function build(file, options = {}) {
     const records = file?.records ?? [];
     const events = file?.events ?? [];
-    const start = core.date(options.today) ?? core.date(localDate());
-    const today = visibleDate(start);
+    const start = core.date(options.today) ?? core.date(actions.today());
+    const today = dateLabel(start);
     const horizon = Number.isInteger(options.horizonDays) && options.horizonDays >= 1 && options.horizonDays <= 180 ? options.horizonDays : 30;
     const max = Number.isInteger(options.maxResults) && options.maxResults >= 1 && options.maxResults <= 100 ? options.maxResults : 12;
     const assessment = options.assessment ?? core.assess(records, events, file?.decisions ?? {}, file?.reviewHistory ?? []);
-    const issues = followUps(assessment.issues, new Map(records.map(record => [record.id, record])), start);
-    const orders = records.filter(record => record.type === 'order' && active(record));
-    const orderCounts = new Map();
-    const byOrder = new Map();
-    for (const { fields } of records.filter(record => record.type === 'order')) {
-      const po = core.ref(fields.orderId);
-      orderCounts.set(po, (orderCounts.get(po) ?? 0) + 1);
-    }
-    for (const quote of records.filter(record => record.type === 'quote' && active(record))) {
-      const po = core.ref(quote.fields.orderId);
-      if (!po) continue;
-      if (!byOrder.has(po)) byOrder.set(po, []);
-      byOrder.get(po).push(quote);
+    const issues = actions.build({ ...file, records }, { assessment, date: today }).filter(row => !row.cleared && !row.issue.decision)
+      .map(({ issue, priority, reason }) => ({ id: issue.id, kind: issue.kind, title: issue.title, action: issue.action, certainty: issue.certainty,
+        exposure: issue.exposure, evidence: issue.evidence, ids: issue.ids, recordIds: issue.ids, priority, reason }));
+    const orderCounts = new Map(), byOrder = new Map();
+    const orders = [];
+    for (const record of records) {
+      const po = core.ref(record.fields.orderId);
+      if (record.type === 'order') {
+        orderCounts.set(po, (orderCounts.get(po) ?? 0) + 1);
+        if (sourcing.active(record)) orders.push(record);
+      } else if (record.type === 'quote' && po) {
+        if (!byOrder.has(po)) byOrder.set(po, []);
+        byOrder.get(po).push(record);
+      }
     }
     const supplier = orders.filter(order => {
       const due = core.date(order.fields.due);
       return core.ref(order.fields.orderId) && (due === null || (due >= start && due <= start + horizon * day));
     }).sort((a, b) => (core.date(a.fields.due) ?? Infinity) - (core.date(b.fields.due) ?? Infinity) || a.id.localeCompare(b.id))
       .map(order => {
-        const po = core.ref(order.fields.orderId);
-        return supplierRecommendation(order, matchingQuotes(order, byOrder.get(po) ?? [], orderCounts.get(po)), assessment.specsBySku.get(core.ref(order.fields.sku)), today);
+        const po = core.ref(order.fields.orderId), lines = orderCounts.get(po);
+        return supplierRecommendation(order, matchingQuotes(order, byOrder.get(po) ?? [], lines), assessment.specsBySku.get(core.ref(order.fields.sku)), today, lines);
       });
     return { generatedFor: today, issues: issues.slice(0, max), recommendations: supplier.slice(0, max),
       counts: { issues: issues.length, supplier: supplier.length } };

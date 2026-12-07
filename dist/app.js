@@ -80,7 +80,7 @@
 
   function renderNav(id) {
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
+    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
       <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
   }
 

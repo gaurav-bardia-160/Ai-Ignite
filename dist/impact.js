@@ -4,17 +4,26 @@
   const ref = value => normalize(value).replace(/ /g, '');
   const supplierKey = value => ref(normalize(value).replace(/\b(?:private|pvt|limited|ltd|llc|llp|inc|incorporated)\b/g, ''));
   const currencies = ['INR', 'USD', 'EUR', 'GBP'];
+  const months = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
   const date = value => {
     const input = String(value ?? '').trim();
     if (!input) return null;
     if (/^\d{5}$/.test(input) && +input >= 30000 && +input <= 65000) return +Date.UTC(1899, 11, 30) + +input * 864e5;
-    const match = input.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
-    const iso = match ? `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}` : input;
-    if (/^\d{4}-\d\d-\d\d$/.test(iso)) {
-      const parsed = new Date(iso + 'T00:00:00Z');
-      return Number.isFinite(+parsed) && parsed.toISOString().startsWith(iso) ? +parsed : null;
+    const numeric = input.match(/^(\d{1,2})[/. -](\d{1,2})[/. -](\d{4})$/);
+    const dayFirst = input.match(/^(\d{1,2}) ([a-z]{3,9}) (\d{4})$/i);
+    const monthFirst = input.match(/^([a-z]{3,9}) (\d{1,2}),? (\d{4})$/i);
+    let iso = input;
+    if (numeric) iso = `${numeric[3]}-${numeric[2].padStart(2, '0')}-${numeric[1].padStart(2, '0')}`;
+    else if (dayFirst || monthFirst) {
+      const [, day, month, year] = dayFirst ?? [null, monthFirst[2], monthFirst[1], monthFirst[3]];
+      const name = month.toLowerCase().replace(/^sept$/, 'sep');
+      const index = months.findIndex(value => value === name || value.slice(0, 3) === name);
+      if (index === -1) return null;
+      iso = `${year}-${String(index + 1).padStart(2, '0')}-${day.padStart(2, '0')}`;
     }
-    return /^(?:\d{1,2} [a-z]{3,9} \d{4}|[a-z]{3,9} \d{1,2},? \d{4})$/i.test(input) && Number.isFinite(Date.parse(input)) ? Date.parse(input) : null;
+    if (!/^\d{4}-\d\d-\d\d$/.test(iso)) return null;
+    const parsed = new Date(iso + 'T00:00:00Z');
+    return Number.isFinite(+parsed) && parsed.toISOString().startsWith(iso) ? +parsed : null;
   };
   const integer = value => /^\d+$/.test(String(value ?? '').trim()) && Number.isSafeInteger(+value) ? +value : null;
   function amount(value) {
@@ -26,23 +35,28 @@
   }
   const safe = value => Number.isSafeInteger(value) ? value : null;
   const money = (cents, currency) => cents === null ? 'Unavailable' : new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(cents / 100);
-  const currencyOf = fields => {
+  const declaredCurrency = fields => {
     const tokens = [fields.currency, fields.total, fields.subtotal, fields.amount, fields.unitPrice, fields.fees].filter(Boolean).join(' ');
     const seen = currencies.filter(code => new RegExp(`(?<![a-z])${code}(?![a-z])`, 'i').test(tokens) || ({ INR: /₹|\bRs\.?\s*\d/i, USD: /\$/, EUR: /€/, GBP: /£/ })[code].test(tokens));
-    return seen.length > 1 || fields.currency && !currencies.includes(String(fields.currency).toUpperCase().trim()) ? null : seen[0] ?? 'INR';
+    return seen.length > 1 || fields.currency && !currencies.includes(String(fields.currency).toUpperCase().trim()) ? null : seen[0];
+  };
+  const currencyOf = fields => {
+    const currency = declaredCurrency(fields);
+    return currency === undefined ? 'INR' : currency;
   };
   const fieldLabels = {
     orderId: 'Purchase order', customer: 'Customer', due: 'Needed by', sku: 'SKU', quantity: 'Quantity', supplier: 'Supplier',
     quoteId: 'Quote number', available: 'Available quantity', unitPrice: 'Unit price', fees: 'Freight and fees', leadDays: 'Lead days',
+    minQuantity: 'Minimum order quantity', validThrough: 'Valid through',
     invoiceId: 'Invoice number', total: 'Invoice total', subtotal: 'Subtotal', tax: 'Tax', date: 'Document date',
     paymentId: 'Payment reference', amount: 'Payment amount', status: 'Status', currency: 'Currency',
     voltage: 'Voltage', current: 'Current', connector: 'Connector', width: 'Mounting width', weight: 'Weight', cable: 'Cable length',
     pack: 'Pack quantity', barcode: 'Barcode', warning: 'Warning', country: 'Country of origin', title: 'Product name'
   };
-  const specs = ['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country'];
+  const specs = Object.freeze(['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country']);
   const types = {
     order: { name: 'Customer order', group: 'Sales', required: ['orderId'], fields: ['orderId', 'customer', 'sku', 'title', 'quantity', 'unitPrice', 'currency', 'date', 'due', 'status'] },
-    quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', ...specs] },
+    quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'minQuantity', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', 'validThrough', 'status', ...specs] },
     invoice: { name: 'Invoice', group: 'Finance', required: ['invoiceId', 'supplier'], fields: ['invoiceId', 'orderId', 'quoteId', 'supplier', 'sku', 'quantity', 'subtotal', 'tax', 'total', 'currency', 'date'] },
     payment: { name: 'Payment', group: 'Finance', required: ['invoiceId', 'amount'], fields: ['paymentId', 'invoiceId', 'supplier', 'amount', 'currency', 'date', 'status'] },
     spec: { name: 'Product specification', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
@@ -190,7 +204,7 @@
         const wanted = integer(order.fields.quantity);
         const available = integer(f.available);
         if (wanted !== null && available !== null && available < wanted && !inactive(order.fields.status)) issue('availability', 'Quote is short of the order quantity',
-          [`Order ${order.label} requests ${wanted} units.`, `${f.supplier} quoted ${available} available units.`], [order, quote], 'Ask the supplier to confirm the shortfall or compare another quote.');
+          [`Order ${order.label} requests ${wanted} units.`, `${f.supplier} quoted ${available} available units.`], [order, quote], 'Ask the supplier to confirm the shortfall or check a split allocation in Scenario planning.');
         const need = date(order.fields.due), delivery = arrival(date(f.date), f.leadDays);
         if (need !== null && delivery && delivery.at > need && !inactive(order.fields.status)) issue('delivery', 'Quoted lead time may miss the order date',
           [`Order needed by ${order.fields.due}.`, `Quote dated ${f.date} with ${delivery.description} of lead time.`, 'Estimate assumes ordering on the quote date and uses no holiday calendar.'], [order, quote], 'Confirm the delivery date with the supplier before issuing the order.', 'Projected');
@@ -346,5 +360,6 @@
     return { links: [...links.values()], issues, specsBySku };
   }
 
-  globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, types, fieldLabels, missing, makeRecord, scenario, costFor, assess, approvedSpecs, currencyOf });
+  globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, types, fieldLabels, specs, missing, makeRecord,
+    scenario, costFor, assess, approvedSpecs, currencyOf, declaredCurrency, arrival });
 })();

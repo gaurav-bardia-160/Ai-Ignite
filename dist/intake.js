@@ -7,11 +7,12 @@
     sku: ['product sku', 'item sku', 'product code', 'item code', 'item number', 'part number', 'model', 'model number'], quantity: ['qty', 'units', 'ordered quantity', 'order quantity', 'billed quantity', 'on hand', 'pieces', 'count'],
     supplier: ['vendor', 'vendor name', 'supplier name', 'sold by', 'seller', 'issuer', 'payee', 'beneficiary'],
     quoteId: ['quote reference', 'quote no', 'quotation number', 'quote id', 'rfq offer', 'bid reference'], available: ['stock', 'available', 'capacity', 'units available', 'supply quantity', 'quoted quantity'],
+    minQuantity: ['moq', 'minimum quantity', 'minimum lot size', 'min order qty'], validThrough: ['valid until', 'validity date', 'quote expiry', 'expiry date', 'expiration date'],
     unitPrice: ['rate', 'price per unit', 'price each', 'unit rate', 'unit cost', 'selling price'], fees: ['shipping', 'shipping charge', 'freight', 'fees', 'delivery charge', 'handling', 'delivery fee'], leadDays: ['lead time', 'lead time days', 'delivery days', 'estimated delivery days'],
     invoiceId: ['invoice', 'invoice id', 'invoice ref', 'invoice no', 'inv no', 'bill no', 'bill number', 'invoice reference'], total: ['total', 'grand total', 'total payable', 'amount due', 'total due', 'invoice amount'],
     subtotal: ['sub total', 'net amount', 'taxable amount', 'before tax'], tax: ['gst', 'vat', 'total tax', 'gst amount'], date: ['date', 'invoice date', 'order date', 'quote date', 'payment date', 'issued', 'bill date', 'settled on', 'posting date'],
     paymentId: ['transaction id', 'transaction reference', 'payment id', 'utr', 'bank reference', 'transfer reference', 'voucher number', 'reference no'], amount: ['paid amount', 'amount', 'settled amount', 'transfer amount', 'scheduled amount', 'debit'],
-    status: ['payment status', 'order status', 'record status', 'state'], currency: ['ccy', 'currency code'],
+    status: ['payment status', 'order status', 'quote status', 'record status', 'state'], currency: ['ccy', 'currency code'],
     voltage: ['input voltage', 'rated voltage'], current: ['input current', 'rated current'], connector: ['plug', 'connection'], width: ['width', 'mount width'],
     weight: ['net weight', 'item weight', 'unit weight'], cable: ['cable', 'cord length'], pack: ['pack size', 'pack qty', 'units per pack', 'units per box'], barcode: ['ean', 'gtin', 'bar code', 'upc'],
     warning: ['warning label', 'safety warning'], country: ['origin country', 'made in'], title: ['model name', 'item description', 'item name', 'description', 'product description', 'title']
@@ -19,7 +20,7 @@
   const aliases = new Map(Object.keys(fieldLabels).flatMap(key => [key, fieldLabels[key], ...(aliasGroups[key] ?? [])].map(label => [normalize(label), key])));
   const marker = new RegExp(`^(${[...aliases.keys()].filter(key => key.length > 2).sort((a, b) => b.length - a.length).join('|')})\\.?[ \\t]+(.+)$`, 'i');
   const signals = {
-    order: ['orderId', 'customer', 'due', 'quantity'], quote: ['quoteId', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays'],
+    order: ['orderId', 'customer', 'due', 'quantity'], quote: ['quoteId', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays', 'minQuantity', 'validThrough'],
     invoice: ['invoiceId', 'supplier', 'subtotal', 'tax', 'total'], payment: ['paymentId', 'invoiceId', 'amount', 'status'],
     spec: ['sku', 'current', 'connector', 'width', 'voltage'], listing: ['sku', 'title', 'weight', 'pack', 'cable'],
     packaging: ['sku', 'barcode', 'country', 'pack', 'warning']
@@ -83,7 +84,7 @@
   function put(fields, key, raw) {
     if (!key || !raw || fields[key]) return;
     const value = String(raw).trim();
-    const quantity = ['quantity', 'available', 'leadDays'].includes(key);
+    const quantity = ['quantity', 'available', 'leadDays', 'minQuantity'].includes(key);
     fields[key] = quantity ? value.match(/^\d+(?=\s*(?:days?|units?|pcs?|pieces?)?$)/i)?.[0] ?? value : value;
     if (key === 'fees' && /^(?:free|included|none)$/i.test(value)) fields[key] = '0';
   }

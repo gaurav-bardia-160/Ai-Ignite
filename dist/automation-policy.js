@@ -14,8 +14,7 @@
     const days = String(value ?? '').match(/^(\d+)\s*(?:(?:business|working|calendar)\s+days?|days?)?$/i)?.[1];
     return days !== undefined && Number(days) <= 3660;
   };
-  const currencyProvided = fields => /\b(?:INR|USD|EUR|GBP)\b|[₹$€£]|\bRs\.?\s*\d/i.test([fields.currency, fields.unitPrice, fields.fees].filter(Boolean).join(' '));
-  const validCurrency = fields => currencyProvided(fields) && Boolean(core.currencyOf(fields));
+  const validCurrency = fields => Boolean(core.declaredCurrency(fields));
   const sameFields = (left, right) => {
     const keys = Object.keys(left);
     return keys.length === Object.keys(right).length && keys.every(key => left[key] === right[key]);
@@ -37,6 +36,9 @@
         invalid(core.integer(fields.available) === null, 'A whole available quantity is needed.');
         invalid(!comparableAmount(fields.unitPrice) || !comparableAmount(fields.fees) || !validCurrency(fields), 'Verify the quote price, fees, and explicit currency.');
         invalid(core.date(fields.date) === null || !clearLeadTime(fields.leadDays), 'A quote date and a clear lead time are needed.');
+        invalid(present(fields.minQuantity) && (!quantity(fields.minQuantity) || core.integer(fields.minQuantity) > core.integer(fields.available)), 'Check the minimum order quantity against the quoted stock.');
+        invalid(present(fields.validThrough) && (core.date(fields.validThrough) === null || core.date(fields.validThrough) < core.date(fields.date)), 'Verify the quote validity date.');
+        invalid(present(fields.status) && !['open', 'active', 'received', 'valid'].includes(core.normalize(fields.status)), 'Review this quote status before saving.');
         break;
       case 'listing':
         invalid(!core.ref(fields.sku) || !present(fields.title) || !['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country'].some(key => present(fields[key])), 'A listing needs a SKU, title, and at least one product attribute.');
