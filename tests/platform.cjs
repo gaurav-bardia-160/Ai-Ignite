@@ -95,9 +95,9 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('heading', { name: 'Order desk', exact: true }).waitFor();
     await page.getByRole('heading', { name: 'Invoice and settlement totals' }).waitFor();
     await page.screenshot({ path: join(__dirname, 'order-desk.png'), fullPage: true });
-    const brief = page.waitForEvent('download');
+    const orderBrief = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export order brief' }).click();
-    assert.equal((await brief).suggestedFilename(), 'relay-order-brief.csv');
+    assert.equal((await orderBrief).suggestedFilename(), 'relay-order-brief.csv');
     await page.locator('.auto-queue-row').filter({ hasText: 'Scheduled payments could exceed' }).getByRole('button', { name: 'Open finding' }).click();
     await page.locator('details[open]').getByText('Scheduled payments could exceed the invoice', { exact: true }).waitFor();
     await page.screenshot({ path: join(__dirname, 'platform-planning.png'), fullPage: true });
@@ -127,6 +127,34 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Overdue', exact: true }).click();
     await action.locator('summary').first().getByText('In progress', { exact: true }).waitFor();
     await page.screenshot({ path: join(__dirname, 'action-queue.png'), fullPage: true });
+    await action.getByRole('button', { name: 'Add to handover' }).click();
+    await page.getByLabel('Handover title').fill('Finance evening shift');
+    await page.getByLabel('Prepared by').fill('D. Clarke');
+    await page.getByLabel('Incoming shift or employee').fill('M. Liu');
+    await page.getByLabel('Shift notes').fill('Confirm the two settlements before the next supplier run.');
+    assert(await page.getByRole('checkbox', { name: /Recorded payments exceed the invoice/ }).isChecked());
+    await page.getByRole('button', { name: 'Save handover' }).click();
+    const brief = page.locator('[data-handover]').filter({ hasText: 'Finance evening shift' });
+    await brief.getByRole('link', { name: 'XFER-872' }).waitFor();
+    await page.screenshot({ path: join(__dirname, 'shift-handover.png'), fullPage: true });
+    const shiftFile = page.waitForEvent('download');
+    await brief.getByRole('button', { name: 'Export handover' }).click();
+    assert.equal((await shiftFile).suggestedFilename(), 'relay-shift-handover.csv');
+    await brief.getByLabel('Received by').fill('M. Liu');
+    await brief.getByLabel('Acknowledgment note').fill('I have the transfer references.');
+    await brief.getByRole('button', { name: 'Acknowledge receipt' }).click();
+    await brief.getByText('Acknowledged by M. Liu', { exact: true }).waitFor();
+    await brief.getByRole('button', { name: 'Open action' }).click();
+    await action.getByRole('button', { name: 'Open problem guide' }).click();
+    const guide = page.locator('[data-guide-topic="payments"]');
+    await guide.getByText('Write team guide', { exact: true }).click();
+    await guide.getByLabel('Guide title').fill('End of shift transfer review');
+    await guide.getByLabel('Your name').fill('D. Clarke');
+    await guide.getByLabel(/Procedure steps/).fill('Compare the bank entries with the invoice.\nSend both references to the accounts lead.');
+    await guide.getByLabel('When to escalate').fill('Escalate when settlement references disagree.');
+    await guide.getByRole('button', { name: 'Save team guide' }).click();
+    await guide.getByText('End of shift transfer review', { exact: true }).waitFor();
+    await page.goto(`${url}#actions`);
     await action.getByRole('button', { name: 'Open finding' }).click();
     await payment.getByLabel('Reviewer', { exact: true }).fill('D. Clarke');
     await payment.getByLabel('Decision note').fill('Verified both transfers against the ledger. Escalated for reconciliation.');
@@ -147,6 +175,18 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     const actionFile = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export actions' }).click();
     assert.equal((await actionFile).suggestedFilename(), 'relay-action-queue.csv');
+    await action.getByRole('button', { name: 'Open problem guide' }).click();
+    await page.getByLabel('Search guides').fill('accounts lead');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await guide.getByText('Send both references to the accounts lead.', { exact: true }).waitFor();
+    await guide.getByRole('heading', { name: 'Confirmed findings in business memory' }).waitFor();
+    await page.goto(`${url}#handover`);
+    await brief.locator('summary').first().click();
+    await brief.getByText('Acknowledged by M. Liu', { exact: true }).waitFor();
+    await brief.getByText('Reviewed', { exact: true }).waitFor();
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 1440, height: 950 });
     console.log('Passed unseen XLSX and text import, payment reconciliation, human review, CSV export and persistence after restart.');
 
     await page.goto(`${url}#records`);
@@ -156,6 +196,9 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Save and check impact' }).click();
     await page.getByText('Latest change impact').waitFor();
     await page.getByText(/Cleared after the change: Recorded payments exceed the invoice/).waitFor();
+    await page.goto(`${url}#handover`);
+    await brief.locator('summary').first().click();
+    await brief.getByText('Cleared', { exact: true }).waitFor();
     await page.goto(`${url}#actions`);
     await action.getByText('Cleared after a record change', { exact: true }).waitFor();
     await action.getByLabel('Action status').selectOption('Done');
@@ -206,7 +249,7 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     assert.equal(migration.saved, migration.expected);
     assert(migration.archived);
     assert.deepEqual(unexpected, []);
-    console.log('Passed offline photo classification, supplier scenarios and allocation, tracked action persistence, order brief export, linked findings, and mobile viewport.');
+    console.log('Passed offline photo classification, supplier allocation, linked shift handovers with receipt and status changes, team guides, CSV export, persistence, and mobile viewport.');
   } catch (error) {
     if (page) {
       console.error((await page.locator('main').innerText().catch(() => '')).slice(0, 3000));

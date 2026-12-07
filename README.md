@@ -12,6 +12,10 @@ Choose **Order desk → Try a linked example** to review invoice balances, missi
 
 The **Action queue** collects findings automatically. Assign an owner and deadline, record progress, and export the filtered queue. If the evidence changes after an action is closed, the action returns to the active queue with its history. Record decisions on the linked finding.
 
+Start a **Shift handover** from the Action queue or Order desk. Link open work and leave notes for the incoming employee. The saved brief keeps the original next steps and shows when linked work has changed or cleared. The incoming employee can acknowledge receipt on the shared local workspace.
+
+Use **Problem guides** to look up steps for payment, supplier, order, and quality issues. Open a guide from a finding, or search for a procedure and save team-specific steps and escalation instructions. Confirmed problems come from the review history in that workspace.
+
 The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
 
 ## Build from source

@@ -15,7 +15,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Relay Operations")]
 [assembly: AssemblyProduct("Relay Operations")]
 [assembly: AssemblyDescription("Offline purchasing, invoice review, and quality checks")]
-[assembly: AssemblyVersion("7.0.0.0")]
+[assembly: AssemblyVersion("8.0.0.0")]
 
 internal static class Relay
 {

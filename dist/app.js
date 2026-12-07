@@ -80,7 +80,7 @@
 
   function renderNav(id) {
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
+    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
       <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
   }
 
@@ -523,11 +523,15 @@
 
   const finder = $('#tool-finder');
   const finderQuery = $('#finder-query');
+  const employeeTools = [
+    { id: 'handover', icon: 'history', title: 'Shift handover', desc: 'Pass open work and next steps to the incoming shift.', group: 'Operations' },
+    { id: 'guides', icon: 'file', title: 'Problem guides', desc: 'Find team procedures and escalation steps.', group: 'Operations' }
+  ];
   let finderOrigin;
   function renderFinder() {
     const words = finderQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches = tools.filter(tool => words.every(word => `${tool.title} ${tool.desc} ${tool.group}`.toLowerCase().includes(word)));
-    $('#finder-results').innerHTML = matches.length ? matches.map(tool => `<a class="finder-result" href="#${tool.id}" data-finder-tool="${tool.id}"><span class="tile blue">${icon(tool.id)}</span><span><strong>${tool.title}</strong><small>${tool.desc}</small></span>${icon('chevron')}</a>`).join('') : '<p class="finder-empty">No tools match this search.</p>';
+    const matches = [...tools, ...employeeTools].filter(tool => words.every(word => `${tool.title} ${tool.desc} ${tool.group}`.toLowerCase().includes(word)));
+    $('#finder-results').innerHTML = matches.length ? matches.map(tool => `<a class="finder-result" href="#${tool.id}" data-finder-tool="${tool.id}"><span class="tile blue">${icon(tool.icon ?? tool.id)}</span><span><strong>${tool.title}</strong><small>${tool.desc}</small></span>${icon('chevron')}</a>`).join('') : '<p class="finder-empty">No tools match this search.</p>';
   }
 
   function openFinder() {

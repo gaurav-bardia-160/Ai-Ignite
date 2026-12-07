@@ -5,7 +5,11 @@
   const memory = globalThis.RelayMemory;
   const actions = globalThis.RelayActions;
   const sourcing = globalThis.RelaySourcing;
-  const views = { desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
+  const handover = globalThis.RelayHandover;
+  const shiftBoard = globalThis.RelayShiftBoard;
+  const guides = globalThis.RelayProblemGuides;
+  const views = { desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', handover: 'Shift handover', guides: 'Problem guides',
+    intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
   const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open', actionFilter: 'Active' };
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('relay-business') : null;
   let host;
@@ -23,6 +27,8 @@
   const statusColor = status => ({ Documented: 'amber', Projected: 'blue', Possible: 'muted', Confirmed: 'green', Dismissed: 'muted', 'Action approved': 'green' })[status] ?? 'muted';
   const recordLink = (id, text) => `<a href="#records" class="business-link" data-business="record" data-record-id="${esc(id)}">${esc(text)}</a>`;
   const headline = (title, desc) => `<div class="business-head"><div><h1>${title}</h1><p>${desc}</p></div><div class="page-actions">${state.mode === 'example' ? `${badge('Example workspace', 'blue')} ${button('Return to working records', 'mode')}` : button('Try a linked example', 'mode')}</div></div>`;
+  const ui = { esc, option, badge, button, headline, recordLink };
+  const guideButton = issue => guides.topicFor(issue.kind) ? button('Open problem guide', 'open-guide', `data-kind="${esc(issue.kind)}"`) : '';
 
   function refresh() { if (host && views[host.route()]) host.refresh(); }
   function announce(text) { host.announce(text); }
@@ -91,7 +97,7 @@
     return `<details class="issue" ${state.openIssue === issue.id ? 'open' : ''} data-issue="${esc(issue.id)}"><summary><span><strong>${esc(issue.title)}</strong>${issue.exposure ? `<small>${esc(issue.exposure.label)} · ${esc(core.money(issue.exposure.cents, issue.exposure.currency))}</small>` : ''}</span>${badge(issue.decision?.status || issue.certainty, statusColor(issue.decision?.status || issue.certainty))}<span class="issue-caret" aria-hidden="true">›</span></summary><div class="issue-detail">
       <h3>Evidence</h3><ul class="plain-list">${issue.evidence.map(item => `<li>${esc(item)}</li>`).join('')}</ul><div class="linked-records">${issue.ids.map(id => recordLink(id, summary(byId(file, id)))).join('')}</div>
       <h3>Recommended action</h3><p>${esc(issue.action)}</p>
-      ${button('Track this action', 'open-action', `data-issue-id="${esc(issue.id)}"`)}
+      <div class="shift-scope">${button('Track this action', 'open-action', `data-issue-id="${esc(issue.id)}"`)}${guideButton(issue)}</div>
       ${issue.decision ? `<p class="review-record"><strong>${esc(issue.decision.status)} by ${esc(issue.decision.author)}</strong><br>${esc(issue.decision.note)}</p>` : ''}
       <form class="business-form decision-form" data-business-form="decision" data-id="${esc(issue.id)}" data-evidence="${esc(issue.signature)}" data-reviewed-at="${esc(issue.decision?.at)}"><label>Decision<select name="status">${issue.decision ? option('Reopened', 'Reopen review', true) : ['Confirmed', 'Action approved', 'Dismissed'].map(value => option(value, value, false)).join('')}</select></label><label>Reviewer<input name="author" maxlength="80" required></label><label>Decision note<input name="note" maxlength="500" required></label><button class="button button-dark button-small">Save decision</button></form></div></details>`;
   }
@@ -141,7 +147,8 @@
       ${issue.exposure ? `<p>${esc(issue.exposure.label)} · <strong>${esc(core.money(issue.exposure.cents, issue.exposure.currency))}</strong></p>` : ''}
       <ul class="plain-list">${issue.evidence.map(value => `<li>${esc(value)}</li>`).join('')}</ul><div class="linked-records">${links.join('')}</div>
       <h3>Recommended action</h3><p>${esc(issue.action)}</p>
-      ${row.cleared ? '' : button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}" data-reviewed="${Boolean(issue.decision)}"`)}
+      <div class="shift-scope">${row.cleared ? '' : button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}" data-reviewed="${Boolean(issue.decision)}"`)}
+      ${!row.cleared && !row.done ? button('Add to handover', 'open-handover', `data-issue-id="${esc(issue.id)}"`) : ''}${guideButton(issue)}</div>
       <form class="business-form edit-form action-form" data-business-form="action" data-id="${esc(row.id)}" data-revision="${task?.revision ?? 0}" data-evidence="${esc(row.evidence)}" data-changed="${row.changed}">
         <div class="record-fields"><label>Assignee<input name="assignee" maxlength="80" value="${esc(task?.assignee)}"></label>
         <label>Follow-up due date<input name="due" type="date" value="${esc(due)}"></label>
@@ -231,7 +238,7 @@
     if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
     const { order, stages, findings, ledger } = chosen;
     const visibleStatus = status => badge(status, status === 'Review needed' ? 'amber' : status === 'Awaiting records' ? 'blue' : status === 'Closed' ? 'muted' : 'green');
-    return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
+    return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Start handover', 'open-handover', `data-order-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
       <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
       <div class="business-columns desk-stages">${stages.map(stage => `<section class="panel business-panel"><div class="panel-heading"><h2>${esc(stage.title)}</h2>${visibleStatus(stage.status)}</div><div class="business-body">
@@ -307,7 +314,8 @@
     loaded();
     if (state.mode === 'work' && !state.data) return '<p role="status">Loading local business records…</p>';
     const file = data();
-    const content = { desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage }[view](file);
+    const content = { desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage,
+      handover: () => shiftBoard.render(file, ui, state), guides: () => guides.render(file, ui, state) }[view](file);
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
@@ -355,7 +363,8 @@
         state.mode = state.mode === 'work' ? 'example' : 'work'; state.sample ??= memory.example();
         Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null,
           deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null, planDate: null, allocationInput: null, allocation: null,
-          actionOrder: '', actionOwner: '', openAction: '', actionFilter: 'Active' }); refresh(); break;
+          actionOrder: '', actionOwner: '', openAction: '', actionFilter: 'Active', handoverDraft: null, handoverOrder: '', handoverIssue: '',
+          handoverOpen: '', guideTopic: '', guideQuery: '' }); refresh(); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
       case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
       case 'desk-planning': Object.assign(state, { planOrder: element.dataset.recordId, planQuantity: null, planQuote: null, planAlternative: null,
@@ -375,6 +384,29 @@
         break;
       }
       case 'action-filter': state.actionFilter = element.dataset.value; refresh(); break;
+      case 'open-handover': {
+        const issue = element.dataset.issueId ?? '';
+        const issueIds = [...new Set([...(state.handoverDraft?.issueIds ?? []), issue].filter(Boolean))];
+        Object.assign(state, { handoverDraft: { ...state.handoverDraft, issueIds }, handoverIssue: issue,
+          handoverOrder: element.dataset.orderId ?? '', notice: '', error: '' });
+        host.navigate('handover');
+        break;
+      }
+      case 'handover-all': {
+        state.handoverDraft = shiftBoard.draftFrom(element.closest('form'));
+        state.handoverOrder = '';
+        refresh();
+        break;
+      }
+      case 'handover-export': {
+        const brief = handover.build(file).briefs.find(item => item.id === element.dataset.briefId);
+        if (brief) host.export('relay-shift-handover.csv', shiftBoard.exportRows(brief, file));
+        break;
+      }
+      case 'open-guide':
+        Object.assign(state, { guideTopic: guides.topicFor(element.dataset.kind), guideQuery: '', notice: '', error: '' });
+        host.navigate('guides');
+        break;
       case 'all-actions': Object.assign(state, { actionOrder: '', actionOwner: '', openAction: '' }); refresh(); break;
       case 'export-actions': {
         const rows = visibleActions(actionRows(file));
@@ -485,6 +517,30 @@
     state.error = ''; state.notice = '';
     switch (action) {
       case 'paste': if (String(values.text).trim()) state.staged.push(stage({ name: 'Pasted text', text: values.text })); refresh(); break;
+      case 'handover-save': {
+        const draft = shiftBoard.draftFrom(form);
+        const id = crypto.randomUUID();
+        state.handoverDraft = draft;
+        commit(current => handover.save(current, draft, { id }), () => {
+          Object.assign(state, { handoverDraft: null, handoverIssue: '', handoverOpen: id, notice: 'Shift handover saved locally.' });
+        });
+        break;
+      }
+      case 'handover-ack': {
+        const { id, revision } = form.dataset;
+        state.handoverOpen = id;
+        commit(current => handover.acknowledge(current, id, { ...values, revision: Number(revision) }), () => {
+          state.notice = 'Handover acknowledgment saved.';
+        });
+        break;
+      }
+      case 'guide-search':
+        Object.assign(state, { guideTopic: values.topic ?? '', guideQuery: values.query ?? '' }); refresh(); break;
+      case 'guide-save':
+        commit(current => guides.save(current, values), () => {
+          Object.assign(state, { guideTopic: values.topic, guideQuery: '', notice: 'Problem guide saved locally.' });
+        });
+        break;
       case 'stage-edit': {
         const { doc, row } = form.dataset;
         const result = state.staged[doc].analysis;

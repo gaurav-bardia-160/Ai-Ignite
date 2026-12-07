@@ -1,0 +1,77 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+for (const name of ['engine', 'impact', 'memory', 'sourcing', 'actions', 'handover']) require(`../dist/${name}.js`);
+const { RelayImpact: core, RelayMemory: memory, RelayHandover: handover, RelayActions: actions } = globalThis;
+const date = '2026-12-07';
+const now = '2026-12-07T20:02:00.000Z';
+const incoming = '2026-12-08T04:02:00.000Z';
+const draft = { title: ' End of shift ', author: ' R. Saini ', recipient: ' Morning accounts ', notes: ' Review the bank receipts. ' };
+const first = handover.build(memory.blank());
+assert.deepEqual(first, { briefs: [], suggestions: [] });
+assert.throws(() => handover.save(memory.blank(), { ...draft, title: ' ' }), /handover title/);
+assert.throws(() => handover.save(memory.blank(), { ...draft, notes: ' ' }), /note or include/);
+assert.throws(() => handover.save(memory.blank(), { ...draft, issueIds: Array.from({ length: 13 }, (_, i) => String(i)) }), /up to 12/);
+
+const demo = memory.example();
+const before = structuredClone(demo);
+const initial = handover.build(demo, { date });
+const suggestion = initial.suggestions[0];
+const pending = demo.records.find(record => record.label === 'BANK-87');
+assert.equal(suggestion.priority, 'Urgent');
+assert.equal(suggestion.certainty, 'Projected');
+assert(suggestion.recordIds.includes(pending.id));
+assert(suggestion.recordIds.includes(demo.records.find(record => record.label === 'PO-6014').id));
+assert.equal(suggestion.due, date);
+assert(suggestion.dueSuggested);
+assert.equal(suggestion.exposure.cents, 1215400);
+
+const selecting = { ...draft, notes: '', issueIds: [suggestion.id, suggestion.id], issueEvidence: { [suggestion.id]: suggestion.evidence } };
+const saved = handover.save(demo, selecting, { id: 'shift-a', timestamp: now, date });
+assert.deepEqual(demo, before);
+assert.equal(saved.version, demo.version);
+assert.strictEqual(saved.records, demo.records);
+const next = handover.save(saved, draft, { id: 'shift-b', timestamp: incoming, date });
+assert.throws(() => handover.save(next, draft, { id: 'shift-b', timestamp: incoming, date }), /already saved/);
+const displayed = handover.build(next, { date });
+assert.deepEqual(displayed.briefs.map(brief => brief.id), ['shift-b', 'shift-a']);
+const brief = displayed.briefs[1];
+assert.equal(brief.title, 'End of shift');
+assert.equal(brief.recipient, 'Morning accounts');
+assert.equal(brief.items.length, 1);
+assert.equal(brief.items[0].state, 'Open');
+assert.equal(brief.acknowledged, null);
+
+const receipt = { author: ' M. Kale ', note: ' Received the evidence packet. ', revision: 1 };
+assert.throws(() => handover.acknowledge(next, 'shift-a', { ...receipt, author: ' ' }), /confirming receipt/);
+const acknowledged = handover.acknowledge(next, 'shift-a', receipt, { timestamp: incoming });
+const checked = handover.build(acknowledged, { date }).briefs[1];
+assert.deepEqual(checked.acknowledged, { author: 'M. Kale', note: 'Received the evidence packet.', at: incoming });
+assert.equal(checked.revision, 2);
+assert.strictEqual(acknowledged.decisions, demo.decisions);
+assert.strictEqual(acknowledged.reviewHistory, demo.reviewHistory);
+assert.strictEqual(acknowledged.actions, demo.actions);
+assert.equal(acknowledged.version, demo.version);
+assert(acknowledged.handovers[0].items.every(item => !Object.hasOwn(item, 'state')));
+assert.throws(() => handover.acknowledge(acknowledged, 'shift-a', receipt), /handover changed/);
+assert.throws(() => handover.acknowledge(acknowledged, 'shift-a', { ...receipt, revision: 2 }), /already been confirmed/);
+
+const issueRow = actions.build(acknowledged, { date }).find(row => row.id === suggestion.id);
+const revise = fields => memory.save(acknowledged, [core.makeRecord('payment', { ...pending.fields, ...fields }, 'Regression fixture')]);
+const updated = revise({ amount: '980.76' });
+assert.equal(handover.build(updated, { date }).briefs[1].items[0].state, 'Changed');
+assert.throws(() => handover.save(updated, selecting, { id: 'stale', date }), /selected action changed/);
+const cleared = revise({ status: 'Reversed' });
+assert.equal(handover.build(cleared, { date }).briefs[1].items[0].state, 'Cleared');
+assert(!handover.build(cleared, { date }).suggestions.some(item => item.id === suggestion.id));
+
+const reviewed = memory.decide(acknowledged, suggestion.id, issueRow.evidence, 'Confirmed', 'M. Kale', 'Confirm before releasing funds.');
+assert.equal(handover.build(reviewed, { date }).briefs[1].items[0].state, 'Reviewed');
+assert.throws(() => handover.save(reviewed, selecting, { id: 'stale', date }), /selected action changed/);
+const assigned = actions.save(acknowledged, suggestion.id, { assignee: 'M. Kale', due: date, status: 'In progress', note: '', evidence: issueRow.evidence, revision: 0 }, { date, timestamp: now });
+assert.equal(handover.build(assigned, { date }).briefs[1].items[0].state, 'Changed');
+assert.throws(() => handover.save(assigned, selecting, { id: 'stale', date }), /selected action changed/);
+const completed = actions.save(assigned, suggestion.id, { assignee: 'M. Kale', due: date, status: 'Done', note: 'Checked the receipts.', evidence: issueRow.evidence, revision: 1 }, { date, timestamp: incoming });
+assert.equal(handover.build(completed, { date }).briefs[1].items[0].state, 'Completed');
+assert.strictEqual(completed.decisions, demo.decisions);
+console.log('Shift handover checks passed for linked records, evidence changes, cleared findings, action completion, stale saves, and receipt history.');

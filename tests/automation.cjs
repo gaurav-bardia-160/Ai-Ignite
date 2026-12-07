@@ -54,6 +54,7 @@ async function ready(process) {
     assert.equal(await page.getByRole('button', { name: 'Record decision' }).count(), 0);
     await page.getByRole('button', { name: 'Show working records' }).click();
     await page.getByLabel('Save clear new routine records automatically').check();
+    await page.waitForFunction(async () => (await globalThis.RelayMemory.load('work')).automation?.autoSave === true);
 
     const audit = page.locator('.business-panel').filter({ has: page.getByRole('heading', { name: 'Recent runs' }) });
     const invoiceTicket = page.locator('.auto-queue-row').filter({ hasText: 'VF-620' });
