@@ -108,6 +108,8 @@
 .delivery-form, .receipt-checks { margin-top: .75rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .receipt-checks p { margin-bottom: .45rem; }
 .business-form input.scenario-quantity { max-width: 12rem; }
+.invoice-lines-editor { grid-column: 1 / -1; }
+.invoice-lines-editor small { color: var(--muted); font-weight: 400; }
 .auto-controls { display: grid; gap: .6rem; align-content: start; }
 .auto-controls p, .auto-controls small { color: var(--muted); font-size: .9rem; }
 .auto-controls > .button { justify-self: start; }

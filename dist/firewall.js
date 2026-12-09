@@ -4,9 +4,9 @@
   const recordsVersion = record => JSON.stringify(record.fields);
   const settle = new Set(['paid', 'settled', 'cleared', 'completed']);
   const queue = new Set(['scheduled', 'pending', 'queued', 'approved for payment']);
-  const contradictory = new Set(['invoice-math', 'excess-billed', 'cumulative-billed', 'quote-po', 'quote-variance',
+  const contradictory = new Set(['invoice-math', 'invoice-line-total', 'excess-billed', 'cumulative-billed', 'quote-po', 'quote-variance',
     'receipt-billing-gap', 'receipt-over-order', 'paid-excess', 'pending-excess', 'payment-currency', 'spec-quote']);
-  const risky = new Set(['invoice-repeat', 'receipt-data', 'copy-proof-conflict', 'spec-packaging', 'spec-listing']);
+  const risky = new Set(['invoice-repeat', 'invoice-lines-incomplete', 'receipt-data', 'copy-proof-conflict', 'spec-packaging', 'spec-listing']);
   const rank = ['Contradictory', 'Potential risk', 'Incomplete', 'Human review', 'Verified'];
 
   function evaluate(file, id, supplied) {
@@ -23,23 +23,95 @@
       checks.push(check);
       return check;
     };
-    const po = core.ref(f.orderId), sku = core.ref(f.sku), seller = core.supplierKey(f.supplier);
-    const quantity = core.integer(f.quantity);
-    const orders = file.records.filter(item => item.type === 'order' && po && core.ref(item.fields.orderId) === po);
-    const lines = sku ? orders.filter(item => core.ref(item.fields.sku) === sku) : [];
-    const order = lines.length === 1 ? lines[0] : null;
-    const orderQuantity = core.integer(order?.fields.quantity);
+    const details = core.invoiceDetails(invoice);
+    const seller = core.supplierKey(f.supplier);
     const currency = core.declaredCurrency(f), total = core.amount(f.total), subtotal = core.amount(f.subtotal), tax = core.amount(f.tax);
-    if (!po || !sku || !quantity || !seller || core.date(f.date) === null) {
+    if (!details.expanded && (!core.ref(f.orderId) || !core.ref(f.sku) || !core.integer(f.quantity) || !seller || core.date(f.date) === null)) {
       add('Invoice references', 'Incomplete', 'A readable invoice date, purchase order, SKU, supplier, and positive whole-unit quantity are needed.',
         'Enter the missing fields from the original invoice.', [invoice]);
     }
+    else if (!seller || core.date(f.date) === null) add('Invoice references', 'Incomplete', 'A readable invoice date and supplier are needed.',
+      'Enter the missing fields from the original invoice.', [invoice]);
     if (!currency || total === null || subtotal === null || tax === null || total < 0 || subtotal < 0 || tax < 0 || !Number.isSafeInteger(subtotal + tax)) {
       add('Invoice totals', 'Incomplete', 'A stated currency, subtotal, tax and total are needed for an exact check.',
         'Enter the printed amounts and currency. Use zero when the invoice explicitly records zero tax.', [invoice]);
     } else if (total === subtotal + tax) {
       add('Invoice totals', 'Verified', 'Subtotal and tax reconcile exactly with the invoice total.', '', [invoice]);
     }
+
+    if (details.expanded && details.rows.length && details.subtotal === subtotal && subtotal !== null && currency) {
+      add('Line subtotal reconciliation', 'Verified', `All ${details.rows.length} line subtotals add up to the printed subtotal.`, '', [invoice]);
+    }
+    const lineChecks = details.rows.map(row => {
+      const lineAdd = details.expanded ? (name, ...args) => add(`Line ${row.lineNumber} · ${row.fields.sku} · ${name}`, ...args) : add;
+      return checkLine(file, row, assessment, currency, lineAdd);
+    });
+    const purchaseOrders = new Set(details.rows.map(row => core.ref(row.fields.orderId)).filter(Boolean));
+    checkFreight(file, lineChecks, add);
+    const seenPayments = file.records.filter(record => record.type === 'payment' && core.ref(record.fields.invoiceId) === core.ref(f.invoiceId) &&
+      (!core.supplierKey(record.fields.supplier) || core.supplierKey(record.fields.supplier) === seller) &&
+      (settle.has(core.normalize(record.fields.status)) || queue.has(core.normalize(record.fields.status))));
+    if (seenPayments.length) {
+      add('Prior payments', 'Human review', seenPayments.map(record => `${record.label} · ${record.fields.status} · ${record.fields.amount || 'Amount missing'}.`),
+        'Reconcile the bank and payment queue before approving another invoice entry.', seenPayments);
+    } else {
+      add('Prior payments', 'Verified', 'No settled or scheduled payment with this supplier and invoice reference is recorded.', '');
+    }
+    const related = new Set([invoice.id, ...lineChecks.flatMap(item => [item.order?.id, item.latest?.id])]);
+    for (const issue of assessment.issues) {
+      if (issue.kind === 'receipt-billing-gap' && lineChecks.some(item => item.order && issue.ids.includes(item.order.id) &&
+          item.receipt?.coverage?.get(id)?.uncovered === 0 && item.receipt.receiptIds.some(key => issue.ids.includes(key)))) continue;
+      if (issue.ids.includes(invoice.id) || (['spec-quote', 'spec-packaging', 'spec-listing', 'copy-proof-conflict', 'receipt-over-order', 'receipt-rejected', 'receipt-data'].includes(issue.kind) &&
+          issue.ids.some(key => related.has(key)) && (!issue.kind.startsWith('receipt-') || issue.kind === 'receipt-over-order' || lineChecks.some(item => issue.ids.some(key => item.receipt?.receiptIds.includes(key)))))) {
+        if (contradictory.has(issue.kind) || risky.has(issue.kind)) {
+          add(issue.title, contradictory.has(issue.kind) ? 'Contradictory' : 'Potential risk', issue.evidence, issue.action, issue.ids);
+        }
+      }
+    }
+    const promises = (globalThis.RelayCommitments?.build(file) ?? []).filter(item => seller && purchaseOrders.size &&
+      core.supplierKey(item.supplier) === seller && purchaseOrders.has(core.ref(item.orderId)) && ['Discount', 'Delivery waiver'].includes(item.kind) &&
+      !['Fulfilled', 'Cancelled', 'Superseded'].includes(item.status) &&
+      (!item.messageDate || core.date(f.date) >= core.date(item.messageDate)));
+    for (const promise of promises) {
+      add('Unverified supplier commitment', 'Potential risk', [promise.summary, `Recorded evidence “${promise.quote}”.`],
+        'Check the promised adjustment against this invoice and record the outcome under Commitments before approval.', []);
+    }
+    const recordedPolicy = (file.invoicePolicyHistory ?? (file.invoicePolicy ? [file.invoicePolicy] : [])).filter(rule =>
+      core.date(f.date) !== null && core.date(rule.effective) <= core.date(f.date)).at(-1);
+    let checkpoint;
+    if (recordedPolicy && triggers(f, recordedPolicy)) {
+      checkpoint = add('Company approval threshold', 'Human review', `The invoice exceeds the ${core.money(recordedPolicy.cents, currency)} approval threshold.`,
+        `Record prior sign-off from ${recordedPolicy.manager} before approving.`, [invoice]);
+    }
+    const ids = [...evidenceIds];
+    const quoteApprovals = details.expanded ? lineChecks.map(item => item.latest && file.quoteApprovals[item.latest.id])
+      : (lineChecks[0]?.latest ? file.quoteApprovals[lineChecks[0].latest.id] : null);
+    const base = JSON.stringify([checks, file.records.filter(record => evidenceIds.has(record.id))
+      .map(record => [record.id, record.revision, record.fields]).sort((a, b) => a[0].localeCompare(b[0])),
+      quoteApprovals, recordedPolicy ?? null, promises.map(item => [item.id, item.revision, item.savedStatus])]);
+    const signoff = checkpoint ? (file.invoiceManagerReviews ?? []).find(item => item.id === id && item.signature === base) : undefined;
+    if (signoff) {
+      checkpoint.state = 'Verified';
+      checkpoint.evidence.push(`Recorded sign-off by ${signoff.author}.`);
+      checkpoint.action = '';
+    }
+    const signature = JSON.stringify([base, signoff?.at ?? '']);
+    checks.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state));
+    const state = checks[0]?.state ?? 'Incomplete';
+    const reviews = (file.invoiceReviews ?? []).filter(review => review.id === id);
+    return { invoice, rows: details.rows, expanded: details.expanded, orders: [...new Set(lineChecks.map(item => item.order).filter(Boolean))], checks, ids, signature, state, reviews, signoff, needsManager: Boolean(checkpoint && !signoff), manager: recordedPolicy?.manager, base,
+      approval: reviews.find(review => review.signature === signature && review.status === 'Approved') };
+  }
+
+  function checkLine(file, invoice, assessment, currency, add) {
+    const f = invoice.fields;
+    const po = core.ref(f.orderId), sku = core.ref(f.sku), seller = core.supplierKey(f.supplier);
+    const quantity = core.integer(f.quantity);
+    const orders = file.records.filter(item => item.type === 'order' && po && core.ref(item.fields.orderId) === po);
+    const lines = sku ? orders.filter(item => core.ref(item.fields.sku) === sku) : [];
+    const order = lines.length === 1 ? lines[0] : null;
+    const orderQuantity = core.integer(order?.fields.quantity);
+    const subtotal = core.amount(f.subtotal);
     if (!order || orderQuantity === null || orderQuantity < 1) {
       const wrongSku = sku && orders.length && !lines.length && orders.every(row => core.ref(row.fields.sku));
       add('Customer order', wrongSku ? 'Contradictory' : 'Incomplete', wrongSku ? `SKU ${f.sku} is absent from purchase order ${f.orderId}.`
@@ -60,20 +132,25 @@
         approved.length > 1 ? 'More than one approved quote matches this invoice.' : 'There is no current approval for an exact supplier, order and SKU quote.',
         approved.length > 1 ? 'Enter the agreed supplier quote reference on the invoice.' : 'Import the agreed quote and have a reviewer approve its current terms.', quotes);
     } else {
-      const agreed = core.costFor(latest, quantity);
+      const availableFees = core.amount(latest.fields.fees);
+      const lineFreight = core.amount(f.fees || '0');
+      const pricedQuote = invoice.lineNumber ? { ...latest, fields: { ...latest.fields, fees: f.fees || '0' } } : latest;
+      const agreed = core.costFor(pricedQuote, quantity);
       const quotedDay = core.date(latest.fields.date), issued = core.date(f.date), expiry = core.date(latest.fields.validThrough);
       if ((latest.fields.validThrough && expiry === null) || quotedDay === null || issued === null || quotedDay > issued) {
         add('Approved price', 'Incomplete', 'Quote and invoice dates do not establish when the price applied.', 'Verify the quote and invoice dates.', [latest]);
       } else if (expiry !== null && expiry < issued) {
         add('Approved price', 'Human review', `Quote ${latest.label} expired before the invoice date.`, 'Ask the approver to confirm the agreed price and record updated terms.', [latest]);
+      } else if (invoice.lineNumber && (availableFees === null || availableFees < 0 || lineFreight === null)) {
+        add('Approved price', 'Incomplete', 'The quoted freight allowance or billed freight cannot be checked.', 'Verify the freight on the quote and invoice line.', [latest]);
       } else if (!agreed || !currency || !core.declaredCurrency(latest.fields) || currency !== agreed.currency || subtotal === null) {
         add('Approved price', 'Incomplete', 'The invoice subtotal and approved quote are unavailable in a common stated currency.',
           'Verify the currency, unit price, and separately quoted fees.', [latest]);
       } else {
-        const exact = subtotal === agreed.cents;
+        const exact = subtotal === agreed.cents && (!invoice.lineNumber || lineFreight <= availableFees);
         add('Approved price', exact ? 'Verified' : 'Contradictory',
-          [`Approved quote ${latest.label} calculates ${core.money(agreed.cents, currency)} for ${quantity} units including quoted fees.`,
-            `Invoice subtotal is ${core.money(subtotal, currency)}.`],
+          [`Approved quote ${latest.label} calculates ${core.money(agreed.cents, currency)} for ${quantity} units including ${invoice.lineNumber ? 'the stated line freight' : 'quoted fees'}.`,
+            `Invoice subtotal is ${core.money(subtotal, currency)}.${invoice.lineNumber && lineFreight > availableFees ? ' The line freight also exceeds the approved freight allowance.' : ''}`],
           exact ? '' : 'Check staged fees, discounts or updated terms and record the agreed correction.', [latest]);
       }
       const baseline = assessment.specsBySku.get(sku);
@@ -92,66 +169,63 @@
       }
     }
 
-    const receipt = order && assessment.receivingByOrder.get(order.id)?.find(row => row.invoiceIds.includes(id));
+    const receipt = order && assessment.receivingByOrder.get(order.id)?.find(row => row.invoiceIds.includes(invoice.id));
     if (!receipt) {
       add('Missing goods receipt', 'Incomplete', 'No receipt for this supplier and order line is linked to the saved invoice.',
         'Record an accepted delivery or import its receiving note. Confirm whether the source document already exists elsewhere.', [order]);
-    } else if (receipt.unmatched === null) {
+    } else if (receipt.unmatched === null || receipt.coverage?.get(invoice.id)?.uncovered === null) {
       add('Goods acceptance', 'Incomplete', 'Recorded receipts and invoice quantities cannot be reconciled.',
         'Verify each invoice quantity and the accepted and rejected counts.', receipt.receiptIds);
+    } else if (receipt.coverage?.get(invoice.id)?.uncovered === 0 && receipt.unmatched > 0) {
+      add('Goods acceptance', 'Verified', 'Recorded acceptance covers this invoice after allocating units to older dated invoices first.', '',
+        [...receipt.receiptIds, ...receipt.invoiceIds]);
     } else if (receipt.unmatched === 0) {
       add('Goods acceptance', 'Verified', `${receipt.accepted} accepted units cover ${receipt.billed} billed units across this supplier and order line.`, '',
         [...receipt.receiptIds, ...receipt.invoiceIds]);
+    } else if (invoice.lineNumber) {
+      const coverage = receipt.coverage?.get(invoice.id);
+      const text = coverage?.uncovered > 0 ? `${coverage.uncovered} billed units of this item on the invoice lack recorded acceptance.`
+        : 'The linked supplier and order line has billed units above recorded acceptance.';
+      add('Goods acceptance', 'Contradictory', text, 'Check the matched delivery and invoice lines before approving.', [...receipt.receiptIds, ...receipt.invoiceIds]);
     }
-    const seenPayments = file.records.filter(record => record.type === 'payment' && core.ref(record.fields.invoiceId) === core.ref(f.invoiceId) &&
-      (!core.supplierKey(record.fields.supplier) || core.supplierKey(record.fields.supplier) === seller) &&
-      (settle.has(core.normalize(record.fields.status)) || queue.has(core.normalize(record.fields.status))));
-    if (seenPayments.length) {
-      add('Prior payments', 'Human review', seenPayments.map(record => `${record.label} · ${record.fields.status} · ${record.fields.amount || 'Amount missing'}.`),
-        'Reconcile the bank and payment queue before approving another invoice entry.', seenPayments);
-    } else {
-      add('Prior payments', 'Verified', 'No settled or scheduled payment with this supplier and invoice reference is recorded.', '');
-    }
-    const related = new Set([invoice.id, order?.id, latest?.id]);
-    for (const issue of assessment.issues) {
-      if (issue.ids.includes(invoice.id) || (['spec-quote', 'spec-packaging', 'spec-listing', 'copy-proof-conflict', 'receipt-over-order', 'receipt-rejected', 'receipt-data'].includes(issue.kind) &&
-          issue.ids.some(key => related.has(key)) && (!issue.kind.startsWith('receipt-') || issue.kind === 'receipt-over-order' || issue.ids.some(key => receipt?.receiptIds.includes(key))))) {
-        if (contradictory.has(issue.kind) || risky.has(issue.kind)) {
-          add(issue.title, contradictory.has(issue.kind) ? 'Contradictory' : 'Potential risk', issue.evidence, issue.action, issue.ids);
-        }
+    return { invoice, order, latest, receipt };
+  }
+
+  function checkFreight(file, lineChecks, add) {
+    const distinct = new Map(lineChecks.filter(item => item.latest && item.invoice.lineNumber).map(item => [item.latest.id, item.latest]));
+    if (!distinct.size) return;
+    const all = file.records.filter(item => item.type === 'invoice').flatMap(item => core.invoiceDetails(item).rows);
+    for (const quote of distinct.values()) {
+      const f = quote.fields;
+      const allowance = core.amount(f.fees);
+      if (!allowance) continue;
+      const rows = all.filter(row => {
+        const values = row.fields;
+        return core.ref(values.orderId) === core.ref(f.orderId) && core.ref(values.sku) === core.ref(f.sku) &&
+          core.supplierKey(values.supplier) === core.supplierKey(f.supplier) && (!values.quoteId || core.ref(values.quoteId) === core.ref(f.quoteId));
+      });
+      const noReference = lineChecks.some(item => item.latest?.id === quote.id && !item.invoice.fields.quoteId);
+      if (rows.some(row => !row.lineNumber || !row.fields.quoteId) || noReference) {
+        add('Combined freight allowance', 'Human review', 'One or more invoice lines lack an explicit quote reference or freight breakdown.',
+          'Enter the quote reference and the freight charged on each related invoice line.', [quote, ...rows]);
+        continue;
+      }
+      const amounts = rows.map(row => core.amount(row.fields.fees || '0'));
+      const freight = amounts.reduce((sum, value) => sum + value, 0);
+      const currency = core.declaredCurrency(f);
+      if (!currency || amounts.some(value => value === null) || !Number.isSafeInteger(freight) ||
+          rows.some(row => core.declaredCurrency(row.fields) !== currency)) {
+        add('Combined freight allowance', 'Incomplete', 'Billed freight on related lines cannot be totalled in the approved quote currency.',
+          'Check the freight and currency on each related line.', [quote, ...rows]);
+      } else if (freight > allowance) {
+        add('Combined freight exceeds the quote allowance', 'Contradictory',
+          [`Quote ${quote.label} allows ${core.money(allowance, currency)} freight in total.`, `The related invoice lines charge ${core.money(freight, currency)}.`],
+          'Check for repeated freight charges or a separately approved delivery fee.', [quote, ...rows]);
+      } else {
+        add('Combined freight allowance', 'Verified', `Quote ${quote.label} allows ${core.money(allowance, currency)} freight. Linked lines charge ${core.money(freight, currency)} in total.`,
+          '', [quote, ...rows]);
       }
     }
-    const promises = (globalThis.RelayCommitments?.build(file) ?? []).filter(item => seller && po &&
-      core.supplierKey(item.supplier) === seller && core.ref(item.orderId) === po && ['Discount', 'Delivery waiver'].includes(item.kind) &&
-      !['Fulfilled', 'Cancelled', 'Superseded'].includes(item.status) &&
-      (!item.messageDate || core.date(f.date) >= core.date(item.messageDate)));
-    for (const promise of promises) {
-      add('Unverified supplier commitment', 'Potential risk', [promise.summary, `Recorded evidence “${promise.quote}”.`],
-        'Check the promised adjustment against this invoice and record the outcome under Commitments before approval.', []);
-    }
-    const recordedPolicy = (file.invoicePolicyHistory ?? (file.invoicePolicy ? [file.invoicePolicy] : [])).filter(rule =>
-      core.date(f.date) !== null && core.date(rule.effective) <= core.date(f.date)).at(-1);
-    let checkpoint;
-    if (recordedPolicy && triggers(f, recordedPolicy)) {
-      checkpoint = add('Company approval threshold', 'Human review', `The invoice exceeds the ${core.money(recordedPolicy.cents, currency)} approval threshold.`,
-        `Record prior sign-off from ${recordedPolicy.manager} before approving.`, [invoice]);
-    }
-    const ids = [...evidenceIds];
-    const base = JSON.stringify([checks, file.records.filter(record => evidenceIds.has(record.id))
-      .map(record => [record.id, record.revision, record.fields]).sort((a, b) => a[0].localeCompare(b[0])),
-      latest && approvals[latest.id], recordedPolicy ?? null, promises.map(item => [item.id, item.revision, item.savedStatus])]);
-    const signoff = checkpoint ? (file.invoiceManagerReviews ?? []).find(item => item.id === id && item.signature === base) : undefined;
-    if (signoff) {
-      checkpoint.state = 'Verified';
-      checkpoint.evidence.push(`Recorded sign-off by ${signoff.author}.`);
-      checkpoint.action = '';
-    }
-    const signature = JSON.stringify([base, signoff?.at ?? '']);
-    checks.sort((a, b) => rank.indexOf(a.state) - rank.indexOf(b.state));
-    const state = checks[0]?.state ?? 'Incomplete';
-    const reviews = (file.invoiceReviews ?? []).filter(review => review.id === id);
-    return { invoice, checks, ids, signature, state, reviews, signoff, needsManager: Boolean(checkpoint && !signoff), manager: recordedPolicy?.manager, base,
-      approval: reviews.find(review => review.signature === signature && review.status === 'Approved') };
   }
 
   const person = name => String(name ?? '').trim().normalize('NFKC').toLocaleLowerCase().replace(/\s+/gu, ' ');
@@ -220,14 +294,11 @@
       checks: report.checks, correctedHoldAt: correctedHold?.at, at: new Date().toISOString() }] };
   }
 
-  function simulateOrder(file, id, proposed) {
+  function simulateOrder(file, id, proposed, orderId) {
     const current = evaluate(file, id);
     const quantity = core.integer(proposed);
-    const f = current.invoice.fields;
-    const lines = file.records.filter(record => record.type === 'order' && core.ref(f.orderId) && core.ref(f.sku) &&
-      core.ref(record.fields.orderId) === core.ref(f.orderId) && core.ref(record.fields.sku) === core.ref(f.sku));
-    if (!quantity || lines.length !== 1 || !core.integer(lines[0].fields.quantity)) throw new Error('Enter a positive whole quantity and verify the matching order line.');
-    const order = lines[0];
+    const order = orderId ? current.orders.find(record => record.id === orderId) : current.orders.length === 1 ? current.orders[0] : null;
+    if (!quantity || !order || !core.integer(order.fields.quantity)) throw new Error('Choose a matching order line and enter a positive whole quantity.');
     const record = { ...order, fields: { ...order.fields, quantity: String(quantity) } };
     const snapshot = { ...file, records: file.records.map(item => item.id === order.id ? record : item) };
     const changed = evaluate(snapshot, id);

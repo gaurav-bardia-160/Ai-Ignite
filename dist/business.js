@@ -12,7 +12,8 @@
   const verification = globalThis.RelayVerification;
   const commitments = globalThis.RelayCommitments;
   const views = { 'my-work': 'My work', desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', handover: 'Shift handover', guides: 'Problem guides',
-    intake: 'Universal import', records: 'Business records', planning: 'Scenario planning', verification: 'Invoice verification', commitments: 'Commitments' };
+    intake: 'Universal import', records: 'Business records', planning: 'Scenario planning', verification: 'Invoice verification',
+    commitments: 'Commitments', suppliers: 'Supplier evidence' };
   const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open', actionFilter: 'Active' };
   const personPreference = 'relay-work-person-v1';
   function savedPerson() {
@@ -73,6 +74,9 @@
       const name = index === '' ? key : `${index}:${key}`;
       const id = `biz-${name}`;
       const compulsory = core.types[kind].required.includes(key);
+      if (key === 'invoiceItems') return `<label class="record-field invoice-lines-editor" for="${id}"><span>Invoice lines</span>
+        <textarea id="${id}" name="${esc(name)}" maxlength="24000" rows="4" aria-describedby="${id}-hint" ${locked ? 'disabled' : ''}>${esc(fields[key])}</textarea>
+        <small id="${id}-hint">One line per row using pipes. Enter line number | purchase order | SKU | quantity | line subtotal before tax | quote number | freight included in line subtotal. Quote number and freight can be blank.</small></label>`;
       return `<label class="record-field" for="${id}"><span>${core.fieldLabels[key]}${compulsory ? ' *' : ''}</span><input id="${id}" name="${esc(name)}" value="${esc(fields[key])}" maxlength="500" ${locked ? 'disabled' : ''}></label>`;
     }).join('');
   }
@@ -197,7 +201,7 @@
         const changes = saved ? Object.entries(item.record.fields).filter(([key, value]) => saved.fields[key] !== value) : [];
         const status = item.missing.length ? `Missing ${item.missing.map(key => core.fieldLabels[key]).join(', ')}` : !item.included ? 'Excluded' : changes.length ? 'Updates saved record' : saved ? 'Already saved' : 'Ready for review';
         const color = item.missing.length || changes.length ? 'amber' : item.included && !saved ? 'green' : 'muted';
-        return `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(status, color)}</summary>${changes.length ? `<div class="import-impact"><strong>Field changes if saved</strong><ul class="plain-list">${changes.map(([key, value]) => `<li>${esc(core.fieldLabels[key])} · ${esc(saved.fields[key] || 'Empty')} → ${esc(value)}</li>`).join('')}</ul></div>` : ''}<form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div><div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`;
+        return `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(status, color)}</summary>${changes.length ? `<div class="import-impact"><strong>Field changes if saved</strong><ul class="plain-list">${changes.map(([key, value]) => key === 'invoiceItems' ? '<li>Invoice line breakdown changed. Review the revised rows below.</li>' : `<li>${esc(core.fieldLabels[key])} · ${esc(saved.fields[key] || 'Empty')} → ${esc(value)}</li>`).join('')}</ul></div>` : ''}<form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div><div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`;
       }).join('') || '<p>No business rows were found.</p>'}</div>`;
   }
 
@@ -235,7 +239,8 @@
       ${state.editing ? `<form class="business-form edit-form" data-business-form="record-edit">${record ? '' : `<label>Record type<select id="new-record-type">${typeOptions(kind)}</select></label>`}<div class="record-fields">${editFields(kind, record?.fields ?? {})}</div><button class="button button-dark button-small">Save and check impact</button></form>` : `<dl class="field-readout">${Object.entries(record.fields).map(([key, value]) => `<div><dt>${esc(core.fieldLabels[key])}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`}
       ${record?.type === 'spec' && (record.approved ? `<p>${badge('Approved baseline', 'green')}</p>` : `<form class="business-form decision-form" data-business-form="approve-spec"><p class="muted-copy">Approve this revision to use it as the comparison baseline. Existing approvals remain active until then.</p><label>Reviewer<input name="author" maxlength="80" required></label><label>Approval note<input name="note" maxlength="500" required></label><button class="button button-outline button-small">Approve specification</button></form>`)}
       ${record?.type === 'quote' && !state.editing ? verification.quotePanel(file, record, ui) : ''}
-      ${transactions.length ? `<h3 class="record-subheading">Supplier history</h3><p class="muted-copy">${transactions.filter(item => item.type === 'quote').length} quotes · ${transactions.filter(item => item.type === 'invoice').length} invoices · ${transactions.filter(item => item.type === 'payment').length} payment records</p>` : ''}
+      ${transactions.length ? `<h3 class="record-subheading">Supplier history</h3><p class="muted-copy">${transactions.filter(item => item.type === 'quote').length} quotes · ${transactions.filter(item => item.type === 'invoice').length} invoices · ${transactions.filter(item => item.type === 'payment').length} payment records</p>
+        ${button('Review supplier evidence', 'open-supplier', `data-supplier="${esc(supplier)}"`)}` : ''}
       ${related.length ? `<h3 class="record-subheading">Related records</h3><ul class="plain-list">${related.slice(0, 20).map(link => { const id = link.a === record.id ? link.b : link.a; return `<li>${recordLink(id, summary(byId(file, id)))} · ${esc(link.basis)} ${badge(link.confidence, link.confidence === 'Matched' ? 'green' : 'blue')}</li>`; }).join('')}</ul>` : ''}
       ${history.length ? `<details class="record-revisions"><summary>Revision history</summary><ul class="plain-list">${history.map(event => `<li><strong>${esc(event.type)}</strong> · ${esc(new Date(event.at).toLocaleString())}${event.changed?.length ? ` · ${esc(event.changed.slice(0, 8).map(key => `${core.fieldLabels[key]}: ${event.record.fields[key] || 'cleared'}`).join(' · '))}` : ''}${event.note ? `<br>${esc(event.author)} · ${esc(event.note)}` : ''}</li>`).join('')}</ul></details>` : ''}</div></section>`;
   }
@@ -245,12 +250,15 @@
     const chosen = entries.find(entry => entry.order.id === state.deskOrder) ?? entries[0];
     const head = headline('Order desk', 'Track quoted, received, and billed quantities alongside payment and product checks.');
     if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
-    const { order, stages, findings, ledger } = chosen;
+    const { order, stages, findings, ledger, sharedInvoices } = chosen;
     const visibleStatus = status => badge(status, status === 'Review needed' ? 'amber' : status === 'Awaiting records' ? 'blue' : status === 'Closed' ? 'muted' : 'green');
     return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Start handover', 'open-handover', `data-order-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
       <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
       ${receivingPanel(chosen)}
+      ${sharedInvoices.length ? `<section class="panel business-panel"><div class="panel-heading"><h2>Invoices covering multiple order lines</h2></div><div class="business-body">
+      <p class="muted-copy">Verify each document to see its line amounts, total, and payments.</p><div class="linked-records">
+      ${sharedInvoices.map(record => button(esc(record.label), 'open-verification', `data-record-id="${esc(record.id)}"`)).join('')}</div></div></section>` : ''}
       <div class="business-columns desk-stages">${stages.map(stage => `<section class="panel business-panel"><div class="panel-heading"><h2>${esc(stage.title)}</h2>${visibleStatus(stage.status)}</div><div class="business-body">
         ${stage.collected.length ? `<ul class="plain-list desk-links">${stage.collected.map(record => `<li>${esc(core.types[record.type].name)} ${recordLink(record.id, summary(record))}</li>`).join('')}</ul>` : '<p class="muted-copy">No matched records yet.</p>'}
         ${stage.gaps.length ? `<p class="muted-copy">Waiting for ${esc(stage.gaps.join(', ').toLowerCase())}.</p>` : ''}${stage.issues.length ? `<p class="muted-copy">${stage.issues.length} open finding(s).</p>` : ''}</div></section>`).join('')}</div>
@@ -312,10 +320,11 @@
         <details class="allocation-quotes" ${quotes.length > sourcing.maxQuotes ? 'open' : ''}><summary>Choose quotes (${quotes.length})</summary>${quotes.length > 1 ? `<div class="allocation-selection">${button('Select all', 'allocation-select', 'data-value="all"')}${button('Clear selection', 'allocation-select')}</div>` : ''}<div class="allocation-checks">${quotes.map(record => `<label><input type="checkbox" name="quotes" value="${esc(record.id)}" ${!included || included.has(record.id) ? 'checked' : ''}><span>${esc(record.fields.supplier)} · ${esc(summary(record))}</span></label>`).join('')}</div></details>
         <p class="muted-copy">Ranks plans by approved specification coverage, then delivered cost. Each supplier contributes one quote.</p>
         <button class="button button-dark button-small">Find allocation</button></form>` : '<p class="muted-copy">Save a supplier quote with the order reference and SKU to build a plan.</p>'}
-      ${output?.version === file.version ? allocationReport(output.result) : output ? '<p class="muted-copy">Records changed. Run the allocation again for current totals.</p>' : ''}</div></section>`;
+      ${output?.version === file.version ? allocationReport(output) : output ? '<p class="muted-copy">Records changed. Run the allocation again for current totals.</p>' : ''}</div></section>`;
   }
 
-  function allocationReport(result) {
+  function allocationReport(output) {
+    const { result, disruption } = output;
     const { best, single, saving, contribution } = result;
     const used = new Set(best?.allocations.map(row => row.quote.id) ?? []);
     const checks = result.offers.filter(offer => !used.has(offer.quote.id) && (offer.blocked.length || offer.available < result.quantity));
@@ -328,9 +337,24 @@
         <div class="table-wrap"><table><thead><tr><th>Quote</th><th>Units</th><th>Unit price</th><th>Freight</th><th>Delivered cost</th><th>Estimated arrival</th></tr></thead><tbody>${best.allocations.map(row => `<tr>
           <td>${recordLink(row.quote.id, `${row.quote.fields.supplier} · ${summary(row.quote)}`)}${row.caveats.length ? `<small>${esc(row.caveats.join(' · '))}</small>` : ''}</td><td>${row.units}</td><td>${esc(money(row.unit))}</td><td>${esc(money(row.fees))}</td><td>${esc(money(row.cost))}</td><td>${esc(row.eta)}</td></tr>`).join('')}</tbody></table></div>
         ${contribution ? `<p>Estimated contribution · ${esc(money(contribution.cents))}</p>` : ''}
-        <p class="muted-copy">${!result.hasBaseline ? 'Confirm technical compatibility against an approved specification. ' : ''}Confirm stock and delivery before ordering. Estimates use listed costs and exclude holidays.</p>`
+        <p class="muted-copy">${!result.hasBaseline ? 'Confirm technical compatibility against an approved specification. ' : ''}Confirm stock and delivery before ordering. Estimates use listed costs and exclude holidays.</p>
+        <form class="business-form record-search action-form" data-business-form="allocation-disruption">
+          <div class="business-field"><label for="disruption-supplier">If a supplier becomes unavailable</label><select id="disruption-supplier" name="supplier">
+          ${best.allocations.map(row => option(row.supplier, row.quote.fields.supplier, row.supplier === disruption?.supplier)).join('')}</select></div>
+          <button class="button button-outline button-small">Test supplier disruption</button></form>${disruption ? disruptionReport(best, disruption) : ''}`
         : `<strong>No allocation calculated</strong><ul class="plain-list">${result.problems.map(problem => `<li>${esc(problem)}</li>`).join('')}</ul>`}
       ${checks.length ? `<details class="record-revisions"><summary>Quote checks (${checks.length})</summary><ul class="plain-list">${checks.slice(0, 24).map(offer => `<li>${recordLink(offer.quote.id, `${offer.quote.fields.supplier} · ${summary(offer.quote)}`)} · ${esc(offer.blocked.join(' · ') || `Can supply ${offer.available} of ${result.quantity} units on its own`)}</li>`).join('')}</ul>${checks.length > 24 ? '<p>Review a smaller quote selection to see the remaining checks.</p>' : ''}</details>` : ''}</div>`;
+  }
+
+  function disruptionReport(baseline, disruption) {
+    const alternative = disruption.result.best;
+    const money = value => core.money(value.cents, value.currency);
+    const comparable = alternative?.cost.currency === baseline.cost.currency;
+    const difference = comparable ? alternative.cost.cents - baseline.cost.cents : null;
+    return `<div class="receipt-checks"><h3>Hypothetical · ${esc(disruption.name)} unavailable</h3>
+      ${alternative ? `<p>Alternative delivered estimate · <strong>${esc(money(alternative.cost))}</strong>${difference !== null ? ` · ${esc(money({ cents: Math.abs(difference), currency: baseline.cost.currency }))} ${difference > 0 ? 'higher' : difference < 0 ? 'lower' : 'difference'}` : ''}</p>
+        <ul class="plain-list">${alternative.allocations.map(row => `<li>${recordLink(row.quote.id, row.quote.fields.supplier)} · ${row.units} units · estimated ${esc(row.eta)}</li>`).join('')}</ul>`
+        : `<p>No remaining selected plan covers the full order on time under the recorded terms.</p><ul class="plain-list">${disruption.result.problems.map(problem => `<li>${esc(problem)}</li>`).join('')}</ul>`}</div>`;
   }
 
   function scenarioReport(report) {
@@ -346,7 +370,8 @@
     const file = data();
     const content = { 'my-work': () => globalThis.RelayMyWork.render(file, ui, state), desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage,
       handover: () => shiftBoard.render(file, ui, state), guides: () => guides.render(file, ui, state),
-      verification: () => verification.render(file, ui, state), commitments: () => commitments.render(file, ui, state) }[view](file);
+      verification: () => verification.render(file, ui, state), commitments: () => commitments.render(file, ui, state),
+      suppliers: () => globalThis.RelaySuppliers.render(file, ui, state) }[view](file);
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
@@ -398,10 +423,11 @@
           handoverOpen: '', guideTopic: '', guideQuery: '', receiptDraft: null, receiptOrder: '', workPerson: state.mode === 'example' ? 'Mira Shah' : savedPerson(),
           workFilter: 'My assignments', verificationId: state.mode === 'example' ? state.sample.records.find(item => item.label === 'IND-831')?.id : '',
           verificationPolicyOpen: false, commitmentSource: null, commitmentProposals: null,
-          commitmentDraft: null, commitmentOpen: '' }); refresh(); break;
+          commitmentDraft: null, commitmentOpen: '', supplierProfile: '' }); refresh(); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
       case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
       case 'open-verification': state.verificationId = element.dataset.recordId; state.notice = ''; state.error = ''; host.navigate('verification'); break;
+      case 'open-supplier': state.supplierProfile = element.dataset.supplier; state.notice = ''; state.error = ''; host.navigate('suppliers'); break;
       case 'sample-receipt':
         if (state.mode !== 'example' || byId(file, state.verificationId)?.label !== 'IND-831') break;
         commit(current => {
@@ -549,6 +575,7 @@
     if (target.id === 'new-record-type') { state.newType = target.value; refresh(); return true; }
     if (target.id === 'desk-order') { state.deskOrder = target.value; refresh(); return true; }
     if (target.id === 'verification-invoice') { state.verificationId = target.value; state.notice = ''; state.error = ''; refresh(); return true; }
+    if (target.id === 'supplier-profile') { state.supplierProfile = target.value; refresh(); return true; }
     if (target.id === 'action-owner') { state.actionOwner = target.value; refresh(); return true; }
     if (target.dataset.actionStatus !== undefined) {
       target.form.elements.note.required = target.value === 'Done' || target.form.dataset.changed === 'true';
@@ -618,7 +645,7 @@
       case 'simulate-order': {
         const { id } = form.dataset;
         try {
-          state.orderScenario = { id, signature: firewall.evaluate(file, id).signature, result: firewall.simulateOrder(file, id, values.quantity) };
+          state.orderScenario = { id, signature: firewall.evaluate(file, id).signature, result: firewall.simulateOrder(file, id, values.quantity, values.order) };
         } catch (error) { state.error = error.message; state.orderScenario = null; }
         refresh(); break;
       }
@@ -736,6 +763,19 @@
         const result = sourcing.solve(order, quotes, baseline, { quantity: values.quantity, start: values.start, limit, allowUnspecifiedSku: lines.length === 1 });
         state.allocationInput = { ids, quantity: values.quantity, start: values.start, limit };
         state.allocation = { result, version: file.version, orderId: order.id, start: values.start };
+        refresh(); break;
+      }
+      case 'allocation-disruption': {
+        const output = state.allocation;
+        const excluded = output?.result.best?.allocations.find(row => row.supplier === values.supplier);
+        const order = byId(file, output?.orderId);
+        if (!excluded || !order || output.version !== file.version) { state.error = 'Refresh the allocation before testing this disruption.'; refresh(); break; }
+        const { ids, quantity, start, limit } = state.allocationInput;
+        const remaining = quotesFor(file, order).filter(quote => ids.includes(quote.id) && core.supplierKey(quote.fields.supplier) !== excluded.supplier);
+        const lines = file.records.filter(record => record.type === 'order' && core.ref(record.fields.orderId) === core.ref(order.fields.orderId));
+        const baseline = core.approvedSpecs(file.records, file.events).get(core.ref(order.fields.sku));
+        const result = sourcing.solve(order, remaining, baseline, { quantity, start, limit, allowUnspecifiedSku: lines.length === 1 });
+        state.allocation = { ...output, disruption: { supplier: excluded.supplier, name: excluded.quote.fields.supplier, result } };
         refresh(); break;
       }
       case 'scenario': {

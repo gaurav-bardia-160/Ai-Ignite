@@ -1,9 +1,9 @@
 {
   "name": "relay-operations",
-  "version": "9.0.0",
+  "version": "10.0.0",
   "private": true,
   "scripts": {
-    "test": "node tests/automation-files.cjs && node tests/automation-policy.cjs && node tests/automation-plans.cjs && node tests/order-desk.cjs && node tests/sourcing-actions.cjs && node tests/handover.cjs && node tests/problem-guides.cjs && node tests/verification.cjs",
+    "test": "node tests/automation-files.cjs && node tests/automation-policy.cjs && node tests/automation-plans.cjs && node tests/order-desk.cjs && node tests/sourcing-actions.cjs && node tests/handover.cjs && node tests/problem-guides.cjs && node tests/verification.cjs && node tests/invoice-lines.cjs",
     "test:browser": "powershell.exe -NoProfile -File tests/business-fixture.ps1 && node tests/offline.cjs && node tests/platform.cjs && node tests/automation.cjs"
   },
   "devDependencies": {

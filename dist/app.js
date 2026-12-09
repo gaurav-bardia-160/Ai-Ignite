@@ -80,7 +80,7 @@
 
   function renderNav(id) {
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('my-work', 'My work', 'check')}${navLink('desk', 'Order desk', 'orders')}${navLink('verification', 'Invoice verification', 'check')}${navLink('commitments', 'Commitments', 'history')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
+    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('my-work', 'My work', 'check')}${navLink('desk', 'Order desk', 'orders')}${navLink('verification', 'Invoice verification', 'check')}${navLink('commitments', 'Commitments', 'history')}${navLink('suppliers', 'Supplier evidence', 'quotes')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
       <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
   }
 
@@ -524,6 +524,7 @@
   const finder = $('#tool-finder');
   const finderQuery = $('#finder-query');
   const employeeTools = [
+    { id: 'suppliers', icon: 'quotes', title: 'Supplier evidence', desc: 'Review written delivery dates, first acceptance, rejected goods, and invoice findings.', group: 'Purchasing' },
     { id: 'commitments', icon: 'history', title: 'Commitments', desc: 'Review supplier and customer promises against business records.', group: 'Operations' },
     { id: 'verification', icon: 'check', title: 'Invoice verification', desc: 'Review order, approved price, goods receipt, and payment evidence before approving.', group: 'Finance' },
     { id: 'my-work', icon: 'check', title: 'My work', desc: 'See assigned actions, deadlines, and incoming handovers.', group: 'Operations' },

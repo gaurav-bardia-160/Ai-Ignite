@@ -165,17 +165,31 @@
       rows.push(
         ['order', { ...line, customer: 'Summit Bottle Works', title: '50 mm closure', quantity: '10', unitPrice: '450', currency: 'INR', due: inDays(20) }],
         ['spec', { sku: line.sku, title: '50 mm closure', width: '50 mm' }],
-        ['quote', { ...supplier, quoteId: 'IND-Q14', available: '15', unitPrice: '310', fees: '0', leadDays: '3', width: '5 cm' }],
+        ['quote', { ...supplier, quoteId: 'IND-Q14', available: '15', unitPrice: '310', fees: '0', leadDays: '3', width: '5 cm', promisedDelivery: today }],
         ['receipt', { ...supplier, receiptId: 'GR-221', accepted: '8', rejected: '0', receiver: 'Mira Shah' }],
         ['invoice', { ...supplier, invoiceId: 'IND-831', quoteId: 'IND-Q14', quantity: '10', subtotal: '3100', tax: '0', total: '3100' }]
+      );
+      const multiline = { orderId: 'PO-9747', supplier: 'Lattice Components', currency: 'INR' };
+      const collar = { ...multiline, sku: 'COL-40' }, ring = { ...multiline, sku: 'RNG-18' };
+      rows.push(
+        ['order', { ...collar, customer: 'Evergreen Fixtures', quantity: '20', unitPrice: '320', due: inDays(19) }],
+        ['order', { ...ring, customer: 'Evergreen Fixtures', quantity: '15', unitPrice: '180', due: inDays(19) }],
+        ['spec', { sku: collar.sku, title: 'Mounting collar', width: '40 mm' }],
+        ['spec', { sku: ring.sku, title: 'Retaining ring', width: '18 mm' }],
+        ['quote', { ...collar, quoteId: 'LAT-Q1', unitPrice: '200', fees: '50', date: inDays(-5), promisedDelivery: inDays(-2), width: '4 cm' }],
+        ['quote', { ...ring, quoteId: 'LAT-Q2', unitPrice: '115', fees: '0', date: inDays(-5), promisedDelivery: inDays(-2), width: '18 mm' }],
+        ['invoice', { ...multiline, invoiceId: 'LAT-104', date: today, subtotal: '2205', tax: '0', total: '2205',
+          invoiceItems: '1 | PO-9747 | COL-40 | 8 | 1630 | LAT-Q1 | 30\n2 | PO-9747 | RNG-18 | 5 | 575 | LAT-Q2 | 0' }],
+        ['receipt', { ...collar, receiptId: 'GR-400', accepted: '8', rejected: '1', date: inDays(-1) }]
       );
     }
     const values = rows.map(([kind, fields]) => impact.makeRecord(kind, fields, 'Example records'));
     let file = values.filter(record => record.type === 'spec').reduce((file, record) =>
       approve(file, record.id, 'Example reviewer', 'Approved reference copy for the demonstration.'), save(blank(), values));
     if (!team) return file;
-    const quote = file.records.find(record => record.label === 'IND-Q14');
-    file = globalThis.RelayFirewall.approveQuote(file, quote.id, { revision: quote.revision, author: 'Sample buyer', note: 'Price agreed against the revised order line.' });
+    for (const quote of file.records.filter(record => ['IND-Q14', 'LAT-Q1', 'LAT-Q2'].includes(record.label))) {
+      file = globalThis.RelayFirewall.approveQuote(file, quote.id, { revision: quote.revision, author: 'Sample buyer', note: 'Agreed supplier terms.' });
+    }
     const mismatch = globalThis.RelayActions.build(file).find(row => row.issue.kind === 'receipt-billing-gap');
     file = globalThis.RelayActions.save(file, mismatch.id, { assignee: 'Mira Shah', due: today, status: 'To do',
       note: 'Verify the last two units with receiving.', revision: 0, evidence: mismatch.evidence });

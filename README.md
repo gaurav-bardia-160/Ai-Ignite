@@ -26,6 +26,16 @@ The Windows app, PDF and photo recognition, and saved workspace all run locally.
 
 In working records, use **Order desk → Record delivery** or import a goods receipt through **Universal import**. Review and approve the current price from its quotation record. **Invoice verification** also supports an optional company amount threshold and a separate sign-off. Reviewer names and the decision history live in the local workspace.
 
+For invoices with multiple items, import CSV or XLSX with these headings. Repeat the supplier and invoice number on each row. State the original document subtotal, tax, and total once per invoice or repeat the same values. Line subtotals include any separately stated line freight and exclude tax.
+
+```csv
+Invoice Number,Supplier,Invoice Date,Currency,Subtotal,Tax,Invoice Total,Line Number,Purchase Order,SKU,Quantity,Line Subtotal,Quote Reference,Line Freight
+LAT-104,Lattice Components,2026-12-09,INR,2205,0,2205,1,PO-9747,COL-40,8,1630,LAT-Q1,30
+LAT-104,Lattice Components,2026-12-09,INR,,,,2,PO-9747,RNG-18,5,575,LAT-Q2,0
+```
+
+In the linked example, select **LAT-104** in **Invoice verification** to see one item matched and one awaiting goods acceptance. Open **Supplier evidence** for Lattice Components to see its approved delivery dates and recorded acceptance. In **Scenario planning**, run an allocation and choose **Test supplier disruption** to price the remaining plan using the same quantity and deadline.
+
 ## Read commitments with a local model
 
 Relay can request structured commitment proposals from [Ollama](https://ollama.com/download/windows) running at `127.0.0.1:11434`. Provision [Qwen2.5 1.5B](https://ollama.com/library/qwen2.5:1.5b) once with `ollama pull qwen2.5:1.5b`, using the local model with cloud features disabled. The model is a separate download. Once provisioned, message extraction can run with internet access disconnected. The manual commitment form and all business checks work without the model.

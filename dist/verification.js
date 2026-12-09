@@ -58,10 +58,12 @@
       lines.push(order);
       counts.set(key, lines);
     }
-    const matchedReceipts = new Set([...assessment.receivingByOrder.values()].flatMap(rows => rows.flatMap(row => row.invoiceIds)));
     const missingReceipt = invoices.filter(record => {
-      const po = core.ref(record.fields.orderId), sku = core.ref(record.fields.sku);
-      return po && sku && counts.get(`${po}|${sku}`)?.length === 1 && !matchedReceipts.has(record.id);
+      return core.invoiceDetails(record).rows.some(item => {
+        const po = core.ref(item.fields.orderId), sku = core.ref(item.fields.sku);
+        const linked = counts.get(`${po}|${sku}`);
+        return po && sku && linked?.length === 1 && !assessment.receivingByOrder.get(linked[0].id)?.some(row => row.invoiceIds.includes(record.id));
+      });
     });
     const corrected = new Set((file.invoiceReviews ?? []).filter(review => review.correctedHoldAt).map(review => review.id));
     const id = invoices.find(record => record.id === state.verificationId)?.id ?? invoices.find(record => receiptGaps.has(record.id))?.id ??
@@ -92,6 +94,9 @@
       <select id="verification-invoice">${invoices.map(record => option(record.id, `${record.label} · ${record.fields.supplier}`, record.id === id)).join('')}</select></div>
       <p class="muted-copy">These checks use the latest local business records. Approval here records a review decision.</p>${status}
       ${state.mode === 'example' && report.invoice.label === 'IND-831' && !file.records.some(record => record.label === 'GR-222') ? `<div class="receipt-checks"><p>Indigo’s invoice bills ten closures. The first receipt records eight accepted. Record a hold, then add the follow-up receipt to see the checkpoint recheck the invoice.</p>${ui.button('Add sample follow-up receipt', 'sample-receipt')}</div>` : ''}
+      ${report.expanded && report.rows.length ? `<div class="table-wrap"><table><thead><tr><th>Line</th><th>Purchase order</th><th>SKU</th><th>Billed units</th><th>Line subtotal</th><th>Freight</th></tr></thead>
+        <tbody>${report.rows.map(row => `<tr><td>${esc(row.lineNumber)}</td><td>${esc(row.fields.orderId)}</td><td>${esc(row.fields.sku)}</td>
+          <td>${esc(row.fields.quantity)}</td><td>${esc(row.fields.subtotal)}</td><td>${esc(row.fields.fees || '0')}</td></tr>`).join('')}</tbody></table></div>` : ''}
       <div class="issue-list">${report.checks.map(check => `<details class="issue" ${check.state !== 'Verified' ? 'open' : ''}><summary>
         <span><strong>${esc(check.name)}</strong></span>${badge(check.state, tone(check.state))}<span class="issue-caret" aria-hidden="true">›</span></summary>
         <div class="issue-detail"><ul class="plain-list">${check.evidence.map(text => `<li>${esc(text)}</li>`).join('')}</ul>${check.action ? `<p>${esc(check.action)}</p>` : ''}
@@ -112,14 +117,14 @@
       ${trace(file, report, state, ui)}${policyPanel(file, ui, state)}`;
   }
 
-  function trace(file, report, state, { esc, recordLink }) {
+  function trace(file, report, state, { esc, recordLink, option }) {
     const ids = new Set(report.ids);
     const records = new Map(file.records.map(record => [record.id, record]));
     const events = file.events.filter(event => ids.has(event.id)).slice(-12).reverse();
     const current = report.ids.map(id => records.get(id)).filter(Boolean);
-    const order = current.find(record => record.type === 'order');
     const scenario = state.orderScenario;
     const result = scenario?.signature === report.signature && scenario.id === report.invoice.id ? scenario.result : null;
+    const order = result?.order ?? report.orders[0];
     return `<section class="panel business-panel"><div class="panel-heading"><h2>Connected evidence and changes</h2></div><div class="business-body">
       <div class="linked-records">${current.map(record => recordLink(record.id, `${core.types[record.type].name} · ${record.label}`)).join('')}</div>
       ${events.length ? `<details class="record-revisions"><summary>Evidence timeline</summary>
@@ -129,6 +134,9 @@
             ${event.type === 'Revised' && event.changed?.length ? `<p>${esc(event.changed.map(key => core.fieldLabels[key] ?? key).join(', '))}</p>` : ''}</li>`;
         }).join('')}</ul></details>` : ''}
       ${order ? `<form class="business-form edit-form action-form" data-business-form="simulate-order" data-id="${esc(report.invoice.id)}">
+        ${report.orders.length > 1 ? `<div class="business-field"><label for="simulate-order-line">Order line to simulate</label><select id="simulate-order-line" name="order">
+          ${report.orders.map(item => option(item.id, `${item.label} · ${item.fields.sku}`, order.id === item.id)).join('')}</select></div>`
+          : `<input type="hidden" name="order" value="${esc(order.id)}">`}
         <label>What if the customer changes the quantity?<input class="scenario-quantity" name="quantity" type="number" min="1" step="1" value="${esc(result?.quantity ?? order.fields.quantity)}" required></label>
         <button class="button button-outline button-small">Test quantity change</button></form>` : ''}
       ${result ? `<div class="scenario-output"><strong>Hypothetical · ${result.from} → ${result.quantity} units · ${esc(result.current)} → ${esc(result.state)}</strong>

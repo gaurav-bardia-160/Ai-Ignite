@@ -84,6 +84,10 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     const allocation = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export allocation' }).click();
     assert.equal((await allocation).suggestedFilename(), 'relay-supplier-allocation.csv');
+    await page.getByLabel('If a supplier becomes unavailable').selectOption({ label: 'Mason Industrial' });
+    await page.getByRole('button', { name: 'Test supplier disruption' }).click();
+    await page.getByRole('heading', { name: 'Hypothetical · Mason Industrial unavailable' }).waitFor();
+    await page.getByText('₹415 higher', { exact: false }).waitFor();
     await page.screenshot({ path: join(__dirname, 'supplier-allocation.png'), fullPage: true });
     await page.getByLabel('Maximum suppliers').selectOption('1');
     await page.getByRole('button', { name: 'Find allocation' }).click();
@@ -121,6 +125,15 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByRole('button', { name: 'Approve verified invoice' }).click();
     await page.locator('.review-record').getByText('Sample reviewer', { exact: true }).waitFor();
     await page.screenshot({ path: join(__dirname, 'verification.png'), fullPage: true });
+    await page.getByLabel('Invoice to verify').selectOption({ label: 'LAT-104 · Lattice Components' });
+    await page.getByText('Line 2 · RNG-18 · Missing goods receipt', { exact: true }).waitFor();
+    await page.getByText('Line 1 · COL-40 · Goods acceptance', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Approve verified invoice' }).count(), 0);
+    await page.goto(`${url}#suppliers`);
+    await page.getByLabel('Supplier', { exact: true }).selectOption({ label: 'Lattice Components' });
+    await page.getByText('First acceptance late', { exact: true }).waitFor();
+    await page.getByText('Past due · acceptance unrecorded', { exact: true }).waitFor();
+    await page.screenshot({ path: join(__dirname, 'supplier-evidence.png'), fullPage: true });
     await page.goto(`${url}#my-work`);
     await page.getByRole('heading', { name: 'Assigned to Mira Shah' }).waitFor();
     await page.getByRole('button', { name: 'Open handover', exact: true }).click();
@@ -139,6 +152,19 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByLabel('Commitment reviewer').fill('A. Calder');
     await page.getByRole('button', { name: 'Track commitment' }).click();
     await page.getByText('Conditional USD 8.50 credit', { exact: true }).waitFor();
+
+    await page.goto(`${url}#intake`);
+    await page.getByLabel('Paste text').fill([
+      'Invoice Number,Supplier,Invoice Date,Currency,Subtotal,Tax,Invoice Total,Line Number,Purchase Order,SKU,Quantity,Line Subtotal,Quote Reference,Line Freight',
+      'FX-239,Cairn Engineering,2026-12-02,USD,62.50,0,62.50,1,JW-952,CV-9,3,37.50,C-710,0',
+      'FX-239,Cairn Engineering,2026-12-02,USD,,,,2,JW-952,CV-10,5,25.00,C-711,0'
+    ].join('\n'));
+    await page.getByRole('button', { name: 'Analyse text' }).click();
+    await page.getByRole('button', { name: 'Save 1 reviewed record' }).click();
+    await page.goto(`${url}#verification`);
+    await page.getByLabel('Invoice to verify').selectOption({ label: 'FX-239 · Cairn Engineering' });
+    await page.getByText('Line 2 · CV-10 · Customer order', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Approve verified invoice' }).count(), 0);
 
     await page.goto(`${url}#intake`);
     await page.getByLabel('Paste text').fill('Bill issued to Assembly Desk\nInvoice no: BL-792\nVendor: Dune Fasteners\nTaxable amount: 678.99\nTax: 81.48\nAmount due: 760.47');

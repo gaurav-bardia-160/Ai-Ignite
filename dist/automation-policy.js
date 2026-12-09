@@ -38,6 +38,7 @@
         invalid(core.date(fields.date) === null || !clearLeadTime(fields.leadDays), 'A quote date and a clear lead time are needed.');
         invalid(present(fields.minQuantity) && (!quantity(fields.minQuantity) || core.integer(fields.minQuantity) > core.integer(fields.available)), 'Check the minimum order quantity against the quoted stock.');
         invalid(present(fields.validThrough) && (core.date(fields.validThrough) === null || core.date(fields.validThrough) < core.date(fields.date)), 'Verify the quote validity date.');
+        invalid(present(fields.promisedDelivery) && (core.date(fields.promisedDelivery) === null || core.date(fields.promisedDelivery) < core.date(fields.date)), 'Verify the promised delivery date.');
         invalid(present(fields.status) && !['open', 'active', 'received', 'valid'].includes(core.normalize(fields.status)), 'Review this quote status before saving.');
         break;
       case 'listing':

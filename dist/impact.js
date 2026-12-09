@@ -47,8 +47,9 @@
   const fieldLabels = {
     orderId: 'Purchase order', customer: 'Customer', due: 'Needed by', sku: 'SKU', quantity: 'Quantity', supplier: 'Supplier',
     quoteId: 'Quote number', available: 'Available quantity', unitPrice: 'Unit price', fees: 'Freight and fees', leadDays: 'Lead days',
-    minQuantity: 'Minimum order quantity', validThrough: 'Valid through',
+    minQuantity: 'Minimum order quantity', validThrough: 'Valid through', promisedDelivery: 'Promised delivery date',
     invoiceId: 'Invoice number', total: 'Invoice total', subtotal: 'Subtotal', tax: 'Tax', date: 'Document date',
+    invoiceItems: 'Invoice lines', lineNumber: 'Line number', lineSubtotal: 'Line subtotal', lineFreight: 'Line freight',
     receiptId: 'Goods receipt number', accepted: 'Accepted units', rejected: 'Rejected units', receiver: 'Received by',
     paymentId: 'Payment reference', amount: 'Payment amount', status: 'Status', currency: 'Currency',
     voltage: 'Voltage', current: 'Current', connector: 'Connector', width: 'Mounting width', weight: 'Weight', cable: 'Cable length',
@@ -57,8 +58,8 @@
   const specs = Object.freeze(['voltage', 'current', 'connector', 'width', 'weight', 'cable', 'pack', 'barcode', 'warning', 'country']);
   const types = {
     order: { name: 'Customer order', group: 'Sales', required: ['orderId'], fields: ['orderId', 'customer', 'sku', 'title', 'quantity', 'unitPrice', 'currency', 'date', 'due', 'status'] },
-    quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'minQuantity', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', 'validThrough', 'status', ...specs] },
-    invoice: { name: 'Invoice', group: 'Finance', required: ['invoiceId', 'supplier'], fields: ['invoiceId', 'orderId', 'quoteId', 'supplier', 'sku', 'quantity', 'subtotal', 'tax', 'total', 'currency', 'date'] },
+    quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'minQuantity', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', 'validThrough', 'promisedDelivery', 'status', ...specs] },
+    invoice: { name: 'Invoice', group: 'Finance', required: ['invoiceId', 'supplier'], fields: ['invoiceId', 'orderId', 'quoteId', 'supplier', 'sku', 'quantity', 'subtotal', 'tax', 'total', 'currency', 'date', 'invoiceItems'] },
     receipt: { name: 'Goods receipt', group: 'Receiving', required: ['receiptId', 'orderId', 'sku', 'supplier', 'accepted', 'date'], fields: ['receiptId', 'orderId', 'sku', 'supplier', 'accepted', 'rejected', 'date', 'receiver'] },
     payment: { name: 'Payment', group: 'Finance', required: ['invoiceId', 'amount'], fields: ['paymentId', 'invoiceId', 'supplier', 'amount', 'currency', 'date', 'status'] },
     spec: { name: 'Product specification', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
@@ -81,7 +82,8 @@
     return types[kind].required.filter(key => !String(fields[key] ?? '').trim());
   }
   function makeRecord(kind, fields, source = '') {
-    const clean = Object.fromEntries(types[kind].fields.filter(key => String(fields[key] ?? '').trim()).map(key => [key, String(fields[key]).trim().slice(0, 500)]));
+    const clean = Object.fromEntries(types[kind].fields.filter(key => String(fields[key] ?? '').trim()).map(key =>
+      [key, String(fields[key]).trim().slice(0, key === 'invoiceItems' ? 24001 : 500)]));
     const identity = recordKey(kind, clean);
     return { id: identity, identity, type: kind, fields: clean, label: labelId(kind, clean) || clean.barcode || clean.title, source: String(source).slice(0, 250) };
   }
@@ -90,6 +92,34 @@
     for (const item of items) { const value = key(item); if (value) { if (!map.has(value)) map.set(value, []); map.get(value).push(item); } }
     return map;
   };
+  const invoiceLineKeys = Object.freeze(['lineNumber', 'orderId', 'sku', 'quantity', 'lineSubtotal', 'quoteId', 'lineFreight']);
+  function invoiceDetails(invoice) {
+    const f = invoice.fields;
+    if (!f.invoiceItems) return { expanded: false, rows: [invoice], errors: [], subtotal: null };
+    const source = f.invoiceItems.trim().split(/\r?\n/).filter(line => line.trim());
+    if (!source.length) return { expanded: true, rows: [], errors: ['Add the printed line breakdown.'], subtotal: null };
+    if (source.length > 100 || f.invoiceItems.length > 24000) return { expanded: true, rows: [], errors: ['Use up to 100 lines and 24,000 characters per invoice.'], subtotal: null };
+    const rows = [], errors = [], seen = new Set();
+    let sum = 0;
+    for (const [index, line] of source.entries()) {
+      const cells = line.split('|').map(cell => cell.trim());
+      const [number, order, sku, units, subtotal, quote = '', freight = '0'] = cells;
+      const cents = amount(subtotal), shipping = amount(freight || '0');
+      if (cells.length < 5 || cells.length > 7 || !ref(number) || !ref(order) || !ref(sku) || !integer(units) ||
+          cents === null || cents < 0 || shipping === null || shipping < 0 || shipping > cents ||
+          declaredCurrency({ currency: declaredCurrency(f), subtotal, fees: freight }) === null) {
+        errors.push(`Row ${index + 1} needs a line number, order, SKU, positive quantity and valid subtotal and freight in the invoice currency.`);
+        continue;
+      }
+      if (seen.has(ref(number))) { errors.push(`Line number ${number} occurs more than once.`); continue; }
+      seen.add(ref(number));
+      sum = sum === null ? null : safe(sum + cents);
+      rows.push({ ...invoice, lineNumber: number, label: `${invoice.label} · line ${number}`,
+        fields: { ...f, orderId: order, sku, quantity: units, subtotal, quoteId: quote, fees: freight, total: subtotal } });
+    }
+    if (sum === null) errors.push('The line subtotal sum exceeds the supported amount.');
+    return { expanded: true, rows, errors, subtotal: errors.length ? null : sum };
+  }
   const words = value => new Set(normalize(value).replace(/\b(?:the|a|an|of|with|for|and)\b/g, '').split(/\s+/).filter(Boolean));
   function nameSimilarity(a, b) {
     const left = words(a);
@@ -176,7 +206,9 @@
   function receivingExposure(invoices, unmatched) {
     let rate, currency;
     for (const { fields } of invoices) {
-      const subtotal = amount(fields.subtotal), units = integer(fields.quantity), code = declaredCurrency(fields);
+      const freight = fields.invoiceItems ? amount(fields.fees || '0') : 0;
+      const total = amount(fields.subtotal), units = integer(fields.quantity), code = declaredCurrency(fields);
+      const subtotal = total === null || freight === null ? null : safe(total - freight);
       if (!code || subtotal === null || subtotal <= 0 || !units || subtotal % units !== 0) return null;
       const each = subtotal / units;
       if (rate !== undefined && (rate !== each || currency !== code)) return null;
@@ -185,6 +217,30 @@
     }
     const cents = safe(rate * unmatched);
     return cents === null ? null : { cents, currency, label: 'Estimated pre-tax value of unmatched units' };
+  }
+
+  // Older dated invoices consume acceptance first. Invoices with the same date share one pool.
+  function coverageByInvoice(bills, accepted, billed) {
+    const groups = groupBy(bills, record => record.id);
+    const result = new Map();
+    if (accepted === null || billed === null) return result;
+    if (bills.some(record => date(record.fields.date) === null)) {
+      for (const id of groups.keys()) result.set(id, { uncovered: accepted >= billed ? 0 : null, pooled: true, units: receivedTotal(groups.get(id), f => integer(f.quantity)) });
+      return result;
+    }
+    const dated = groupBy(bills, record => 'day:' + date(record.fields.date));
+    let available = accepted;
+    for (const entries of [...dated.values()].sort((a, b) => date(a[0].fields.date) - date(b[0].fields.date))) {
+      const siblings = groupBy(entries, item => item.id);
+      const cohort = receivedTotal(entries, f => integer(f.quantity));
+      for (const [id, rows] of siblings) {
+        const units = receivedTotal(rows, f => integer(f.quantity));
+        const uncovered = available >= cohort ? 0 : siblings.size === 1 || available === 0 ? Math.max(0, units - available) : null;
+        result.set(id, { uncovered, pooled: siblings.size > 1, units });
+      }
+      available = Math.max(0, available - cohort);
+    }
+    return result;
   }
 
   function reconcileReceipts(receipts, orders, invoices, link, issue) {
@@ -246,14 +302,14 @@
         status = 'Billed above accepted';
         const exposure = receivingExposure(bills, unmatched);
         evidence.push(`${billed} billed less ${accepted} accepted leaves ${unmatched} units without matching recorded acceptance.`);
-        if (exposure) evidence.push(`Estimate uses ${money(exposure.cents / unmatched, exposure.currency)} per unit from the invoice subtotal, before tax.`);
+        if (exposure) evidence.push(`Estimate uses ${money(exposure.cents / unmatched, exposure.currency)} per unit from the invoice subtotal, before tax${bills.some(item => item.lineNumber) ? ' and separately stated line freight' : ''}.`);
         issue('receipt-billing-gap', 'Billed units exceed recorded acceptance', evidence, related,
           'Check for missing receipts, rejected goods, later shipments or credits before approving the invoice.', 'Documented', exposure);
       } else if (billed !== null) status = accepted === billed ? 'Quantities match' : 'Partly billed';
-      if (bills.length === 1 && receipts.length === 1) link(receipts[0], bills[0], 'Same supplier, purchase order and SKU');
+      if (new Set(bills.map(item => item.id)).size === 1 && receipts.length === 1) link(receipts[0], bills[0], 'Same supplier, purchase order and SKU');
       const rows = summaries.get(order.id) ?? [];
       rows.push({ supplier: seller, accepted, rejected, billed, unmatched, status,
-        receiptIds: receipts.map(item => item.id), invoiceIds: bills.map(item => item.id) });
+        receiptIds: receipts.map(item => item.id), invoiceIds: [...new Set(bills.map(item => item.id))], coverage: coverageByInvoice(bills, accepted, billed) });
       summaries.set(order.id, rows);
     }
     for (const [orderId, rows] of summaries) {
@@ -274,10 +330,13 @@
 
   function assess(records, history = [], decisions = {}, reviewHistory = []) {
     const issues = [];
+    const byIssueId = new Map();
     const links = new Map();
     const byType = groupBy(records, item => item.type);
     const orders = byType.get('order') ?? [];
     const invoices = byType.get('invoice') ?? [];
+    const detailsByInvoice = new Map(invoices.map(invoice => [invoice.id, invoiceDetails(invoice)]));
+    const invoiceRows = invoices.flatMap(invoice => detailsByInvoice.get(invoice.id).rows);
     const quotes = byType.get('quote') ?? [];
     const payments = byType.get('payment') ?? [];
     const invoiceRefs = groupBy(invoices, item => ref(item.fields.invoiceId));
@@ -297,12 +356,22 @@
     function issue(kind, title, evidence, related, action, certainty = 'Documented', exposure = null) {
       const ids = [...new Set(related.map(item => item.id))].sort();
       const id = `${kind}:${ids.join('::')}`;
+      const existing = byIssueId.get(id);
+      if (existing) {
+        existing.evidence = [...new Set([...existing.evidence, ...evidence])];
+        existing.exposure = null;
+        existing.signature = JSON.stringify([existing.evidence, existing.exposure]);
+        existing.decision = decisions[id]?.signature === existing.signature ? decisions[id] : null;
+        return;
+      }
       const signature = JSON.stringify([evidence, exposure]);
       const decision = decisions[id]?.signature === signature ? decisions[id] : null;
       const supplier = related.find(item => item.fields.supplier)?.fields.supplier ?? '';
       const previous = confirmed.get(`${kind}:${supplierKey(supplier)}`) ?? [];
       const recurrence = new Set(previous.filter(item => item.id !== id).map(item => item.id)).size;
-      issues.push({ id, signature, kind, title, evidence, ids, action: recurrence ? `${action} Review ${recurrence} previously confirmed occurrence(s) before approving this case.` : action, certainty, exposure, decision, supplier, recurrence });
+      const finding = { id, signature, kind, title, evidence, ids, action: recurrence ? `${action} Review ${recurrence} previously confirmed occurrence(s) before approving this case.` : action, certainty, exposure, decision, supplier, recurrence };
+      issues.push(finding);
+      byIssueId.set(id, finding);
     }
     const orderCandidates = f => (ordersByRef.get(ref(f.orderId)) ?? []).filter(item => !f.sku || !item.fields.sku || ref(item.fields.sku) === ref(f.sku));
     const forPurchaseOrder = (record, matches) => {
@@ -344,13 +413,27 @@
         [`Invoice ${invoice.label} reports “${f.total || 'no total'}” and currency “${f.currency || 'unspecified'}”.`], [invoice], 'Check the source amount and currency before relying on financial comparisons.', 'Possible');
       if (currency && total !== null && subtotal !== null && tax !== null && safe(subtotal + tax) !== null && total !== subtotal + tax) issue('invoice-math', 'Invoice total does not reconcile',
         [`Printed total ${money(total, currency)}.`, `Subtotal plus tax ${money(subtotal + tax, currency)}.`], [invoice], 'Ask for a corrected invoice before approving it.', 'Documented', { cents: Math.abs(total - subtotal - tax), currency, label: 'Amount discrepancy' });
+      const details = detailsByInvoice.get(invoice.id);
+      if (details.errors.length) issue('invoice-lines-incomplete', 'Invoice lines need verification', details.errors, [invoice],
+        'Compare each printed line with the saved breakdown and correct the references, amounts or duplicate line numbers.', 'Possible');
+      if (details.expanded && details.subtotal !== null && subtotal !== null && currency && details.subtotal !== subtotal) {
+        const difference = safe(Math.abs(details.subtotal - subtotal));
+        issue('invoice-line-total', 'Invoice lines do not reconcile to the subtotal',
+          [`Line subtotals sum to ${money(details.subtotal, currency)}. The invoice subtotal is ${money(subtotal, currency)}.`], [invoice],
+          'Verify missing lines, document charges or discounts against the printed invoice.', 'Documented',
+          difference === null ? null : { cents: difference, currency, label: 'Amount discrepancy' });
+      }
+    }
+    for (const invoice of invoiceRows) {
+      const f = invoice.fields;
+      const currency = currencyOf(f), total = amount(f.total), subtotal = amount(f.subtotal);
       const matchingOrders = orderCandidates(f);
       forPurchaseOrder(invoice, matchingOrders);
       for (const order of matchingOrders) {
         if (matchingOrders.length > 1) continue;
         link(order, invoice, f.sku ? 'Purchase order and item references' : 'Purchase order reference');
         const billed = integer(f.quantity), wanted = integer(order.fields.quantity);
-        if (billed > 0 && (total === null || total > 0)) {
+        if (billed > 0 && (invoice.lineNumber || total === null || total > 0)) {
           if (!billedByOrder.has(order.id)) billedByOrder.set(order.id, []);
           billedByOrder.get(order.id).push({ invoice, billed, order });
         }
@@ -366,9 +449,12 @@
           [`Invoice ${invoice.label} references ${f.orderId}.`, `Quote ${quote.label} references ${quote.fields.orderId}.`], [invoice, quote, ...matchingOrders], 'Verify the accepted purchase order and correct the reference with the supplier.');
         const billed = integer(f.quantity);
         const compared = costFor(quote, billed);
-        if (compared && currency && compared.currency === currency && subtotal !== null && subtotal > compared.cents) issue('quote-variance', 'Invoice subtotal exceeds the quoted cost',
+        if (!invoice.lineNumber && compared && currency && compared.currency === currency && subtotal !== null && subtotal > compared.cents) issue('quote-variance', 'Invoice subtotal exceeds the quoted cost',
           [`Invoice subtotal ${money(subtotal, currency)}.`, `Quote ${quote.label} for ${billed} units including its stated fees totals ${money(compared.cents, currency)}.`, 'The estimate assumes the invoice subtotal covers the same items and fees.'], [invoice, quote], 'Verify the accepted quote and any approved fees or price changes.', 'Possible', { cents: subtotal - compared.cents, currency, label: 'Potential price variance' });
       }
+    }
+    for (const invoice of invoices) {
+      const f = invoice.fields, currency = currencyOf(f), total = amount(f.total);
       const linked = (paymentsByRef.get(ref(f.invoiceId)) ?? []).filter(payment => {
         const vendor = supplierKey(payment.fields.supplier);
         return vendor ? vendor === supplierKey(f.supplier) : (invoiceRefs.get(ref(f.invoiceId))?.length ?? 0) === 1;
@@ -395,7 +481,8 @@
       const wanted = integer(order.fields.quantity);
       const billed = safe(charges.reduce((sum, entry) => sum + entry.billed, 0));
       if (charges.length > 1 && wanted !== null && billed !== null && charges.every(entry => entry.billed <= wanted) && billed > wanted) issue('cumulative-billed', 'Combined invoice quantities exceed the order',
-        [`${order.label}${order.fields.sku ? ` · ${order.fields.sku}` : ''} lists ${wanted} units.`, `${charges.length} linked invoices bill ${billed} units in total.`,
+        [`${order.label}${order.fields.sku ? ` · ${order.fields.sku}` : ''} lists ${wanted} units.`,
+          `${charges.length} linked ${charges.some(entry => entry.invoice.lineNumber) ? 'invoice lines' : 'invoices'} bill ${billed} units in total.`,
           ...charges.map(entry => `${entry.invoice.label}: ${entry.billed} units.`)], [order, ...charges.map(entry => entry.invoice)], 'Check whether the invoices overlap and reconcile them against receipts or order amendments.');
     }
 
@@ -480,12 +567,12 @@
         listings.forEach(listing => link(order, listing, 'Item SKU'));
       }
     }
-    const receivingByOrder = reconcileReceipts(byType.get('receipt') ?? [], orders, invoices, link, issue);
+    const receivingByOrder = reconcileReceipts(byType.get('receipt') ?? [], orders, invoiceRows, link, issue);
     const rank = { Documented: 0, Projected: 1, Possible: 2 };
     issues.sort((a, b) => Number(Boolean(a.decision)) - Number(Boolean(b.decision)) || rank[a.certainty] - rank[b.certainty] || Number(Boolean(b.exposure)) - Number(Boolean(a.exposure)) || b.recurrence - a.recurrence || a.title.localeCompare(b.title));
     return { links: [...links.values()], issues, specsBySku, receivingByOrder };
   }
 
   globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, types, fieldLabels, specs, missing, makeRecord,
-    scenario, costFor, assess, approvedSpecs, currencyOf, declaredCurrency, arrival });
+    scenario, costFor, assess, approvedSpecs, currencyOf, declaredCurrency, arrival, invoiceDetails, invoiceLineKeys });
 })();

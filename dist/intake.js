@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  const { normalize, types, fieldLabels, missing, makeRecord } = globalThis.RelayImpact;
+  const { normalize, types, fieldLabels, missing, makeRecord, invoiceLineKeys, supplierKey, ref, amount, date, declaredCurrency } = globalThis.RelayImpact;
   const aliasGroups = {
     receiptId: ['grn', 'grn no', 'grn number', 'grn reference', 'goods receipt no', 'goods receipt number', 'goods receipt note', 'goods received note', 'receiving report', 'receiving report no', 'receiving note no', 'receipt no', 'receipt number', 'receipt id', 'receipt reference'],
     accepted: ['accepted', 'good units', 'accepted units', 'units accepted', 'accepted quantity', 'quantity accepted', 'accepted qty', 'qty accepted', 'passed inspection'],
@@ -12,8 +12,11 @@
     supplier: ['vendor', 'vendor name', 'supplier name', 'sold by', 'seller', 'issuer', 'payee', 'beneficiary'],
     quoteId: ['quote reference', 'quote no', 'quotation number', 'quote id', 'rfq offer', 'bid reference'], available: ['stock', 'available', 'capacity', 'units available', 'supply quantity', 'quoted quantity'],
     minQuantity: ['moq', 'minimum quantity', 'minimum lot size', 'min order qty'], validThrough: ['valid until', 'validity date', 'quote expiry', 'expiry date', 'expiration date'],
+    promisedDelivery: ['promised date', 'supplier committed delivery date', 'confirmed delivery date'],
     unitPrice: ['rate', 'price per unit', 'price each', 'unit rate', 'unit cost', 'selling price'], fees: ['shipping', 'shipping charge', 'freight', 'fees', 'delivery charge', 'handling', 'delivery fee'], leadDays: ['lead time', 'lead time days', 'delivery days', 'estimated delivery days'],
     invoiceId: ['invoice', 'invoice id', 'invoice ref', 'invoice no', 'inv no', 'bill no', 'bill number', 'invoice reference'], total: ['total', 'grand total', 'total payable', 'amount due', 'total due', 'invoice amount'],
+    lineNumber: ['invoice line', 'invoice line number', 'line no', 'row number'], lineSubtotal: ['line amount', 'pre tax line amount', 'line net amount', 'item subtotal'],
+    lineFreight: ['item freight', 'freight for line', 'line delivery charge'],
     subtotal: ['sub total', 'net amount', 'taxable amount', 'before tax'], tax: ['gst', 'vat', 'total tax', 'gst amount'], date: ['date', 'invoice date', 'order date', 'quote date', 'payment date', 'issued', 'bill date', 'settled on', 'posting date', 'receipt date', 'received on', 'receiving date', 'inspection date', 'date received', 'grn date'],
     paymentId: ['transaction id', 'transaction reference', 'payment id', 'utr', 'bank reference', 'transfer reference', 'voucher number', 'reference no'], amount: ['paid amount', 'amount', 'settled amount', 'transfer amount', 'scheduled amount', 'debit'],
     status: ['payment status', 'order status', 'quote status', 'record status', 'state'], currency: ['ccy', 'currency code'],
@@ -25,7 +28,7 @@
   const marker = new RegExp(`^(${[...aliases.keys()].filter(key => key.length > 2).sort((a, b) => b.length - a.length).join('|')})\\.?[ \\t]+(.+)$`, 'i');
   const signals = {
     order: ['orderId', 'customer', 'due', 'quantity'], quote: ['quoteId', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays', 'minQuantity', 'validThrough'],
-    invoice: ['invoiceId', 'supplier', 'subtotal', 'tax', 'total'], payment: ['paymentId', 'invoiceId', 'amount', 'status'],
+    invoice: ['invoiceId', 'supplier', 'subtotal', 'tax', 'total', 'lineNumber', 'lineSubtotal', 'invoiceItems'], payment: ['paymentId', 'invoiceId', 'amount', 'status'],
     receipt: ['receiptId', 'accepted', 'rejected', 'receiver'],
     spec: ['sku', 'current', 'connector', 'width', 'voltage'], listing: ['sku', 'title', 'weight', 'pack', 'cable'],
     packaging: ['sku', 'barcode', 'country', 'pack', 'warning']
@@ -161,6 +164,41 @@
     }
     return [fields];
   }
+
+  function groupedInvoiceRows(rows, header, initial) {
+    const required = ['invoiceId', 'supplier', 'lineNumber', 'sku', 'quantity', 'lineSubtotal'];
+    const expected = [...new Set([...required, ...invoiceLineKeys, 'subtotal', 'total', 'tax', 'currency', 'date'])];
+    if (required.some(key => !header.includes(key) && !initial[key]) || !header.includes('lineNumber') ||
+        (!header.includes('orderId') && !initial.orderId)) return { error: 'For line imports provide invoice number, supplier, line number, purchase order, SKU, quantity and line subtotal.' };
+    if (expected.some(key => header.indexOf(key) !== header.lastIndexOf(key))) return { error: 'The invoice table has repeated headings. Give each invoice field one column.' };
+    if (rows.length > 250) return { error: 'Import up to 250 rows at a time. Keep every line of an invoice together when splitting the sheet.' };
+    const groups = new Map();
+    for (const [index, row] of rows.entries()) {
+      const raw = Object.fromEntries(expected.filter(key => !header.includes(key) && initial[key]).map(key => [key, initial[key]]));
+      row.forEach((value, column) => put(raw, header[column], value));
+      const seller = supplierKey(raw.supplier), id = ref(raw.invoiceId);
+      if (!seller || !id) return { error: `Data row ${index + 1} needs the supplier and invoice reference. Repeat these fields for every line.` };
+      const key = `${seller}|${id}`;
+      if (!groups.has(key)) groups.set(key, { fields: { supplier: raw.supplier, invoiceId: raw.invoiceId }, lines: [] });
+      const group = groups.get(key);
+      for (const field of ['subtotal', 'tax', 'total', 'currency', 'date']) {
+        const saved = group.fields[field];
+        const next = raw[field];
+        if (!next) continue;
+        const identical = saved === next || (field === 'date' ? date(saved) !== null && date(saved) === date(next)
+          : field === 'currency' ? saved?.toUpperCase() === next.toUpperCase()
+          : amount(saved) !== null && amount(saved) === amount(next) && declaredCurrency({ subtotal: saved }) === declaredCurrency({ subtotal: next }));
+        if (saved && !identical) return { error: `Rows for invoice ${raw.invoiceId} disagree on ${fieldLabels[field].toLowerCase()}. Verify its printed totals and dates.` };
+        group.fields[field] ??= next;
+      }
+      const cells = invoiceLineKeys.map(field => raw[field] || '');
+      if (cells.some(value => /[|\r\n]/.test(value))) return { error: `Data row ${index + 1} contains a line break or pipe in an invoice line field.` };
+      group.lines.push(cells.join(' | '));
+    }
+    const common = [...groups.values()].map(group => ({ ...group.fields, invoiceItems: group.lines.join('\n') }));
+    return { common };
+  }
+
   function inspect(input, forced) {
     const text = String(input.text ?? '').replace(/^\uFEFF/, '').slice(0, 1300000);
     const table = input.rows?.length ? input.rows : detectTable(text);
@@ -173,7 +211,12 @@
     const result = classify(initial, [input.name, input.sheet, text.slice(0, 2500), ...(table?.[headerIndex] ?? [])].join(' '), header);
     const kind = forced || result.kind;
     const common = [];
-    if (header.length) {
+    const expanded = kind === 'invoice' && header.length && (header.includes('lineNumber') || header.includes('lineSubtotal'));
+    if (expanded) {
+      const grouped = groupedInvoiceRows(rows, header, initial);
+      if (grouped.error) return { error: grouped.error };
+      common.push(...grouped.common);
+    } else if (header.length) {
       for (const row of rows.slice(0, 250)) {
         const fields = kind === 'receipt' ? Object.fromEntries(['receiptId', 'supplier', 'orderId', 'date', 'receiver']
           .filter(key => initial[key] && !header.includes(key)).map(key => [key, initial[key]])) : {};
@@ -182,11 +225,13 @@
       }
     } else if (kind === 'receipt') common.push(...receiptLines(text));
     else common.push(...enrich(kind, initial, text));
-    const candidates = common.map((fields, index) => ({ record: makeRecord(kind, fields, [input.name, input.sheet, header.length ? `data row ${index + 1}` : ''].filter(Boolean).join(' · ')), missing: missing(kind, fields) }));
+    const candidates = common.map((fields, index) => ({ record: makeRecord(kind, fields, [input.name, input.sheet,
+      expanded ? 'Grouped invoice lines' : header.length ? `data row ${index + 1}` : ''].filter(Boolean).join(' · ')), missing: missing(kind, fields) }));
     const notes = [];
     if (Number.isFinite(input.confidence)) notes.push(`OCR engine reported ${Math.round(input.confidence)}% text confidence. Compare important fields with the document.`);
     if (rows.length > 250) notes.push(`Only the first 250 of ${rows.length} rows were analysed. Split the sheet to import the rest.`);
     if (forced) notes.push('Type selected by reviewer.');
+    if (expanded) notes.push('Line items are grouped under their invoice and supplier. Compare the complete breakdown and printed totals before saving.');
     return { kind, classification: result, candidates, notes };
   }
 

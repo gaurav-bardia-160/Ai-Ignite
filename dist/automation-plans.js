@@ -17,7 +17,7 @@
     });
   }
 
-  function supplierRecommendation(order, quotes, baseline, today, lineCount) {
+  function supplierRecommendation(order, quotes, baseline, today, lineCount, history) {
     const f = order.fields;
     const title = [order.label || f.orderId, f.sku].filter(Boolean).join(' · ');
     const recordIds = [...new Set([order.id, ...quotes.map(quote => quote.id), ...(baseline ? [baseline.id] : [])])];
@@ -48,11 +48,19 @@
         core.money(allocation.cost, cost.currency) + ' including freight · estimated ' + allocation.eta + '.');
       if (allocation.matched.length) detail.push(supplier + ' matches approved ' + allocation.matched.join(', ') + '.');
       if (allocation.caveats.length) detail.push(supplier + ' · ' + allocation.caveats.join(' · ') + '.');
+      const prior = history?.get(core.supplierKey(supplier));
+      if (prior) {
+        const missing = prior.deliveries.filter(delivery => delivery.status === 'Past due · acceptance unrecorded');
+        const late = prior.deliveries.filter(delivery => delivery.status === 'First acceptance late');
+        if (missing.length || late.length) detail.push(supplier + ' · ' + count(missing.length, 'past-due line') + ' without recorded acceptance and ' +
+          count(late.length, 'late first acceptance') + ' against written dates. Review Supplier evidence before committing.');
+        for (const evidence of [...missing, ...late].slice(0, 5)) recordIds.push(evidence.order.id, evidence.quotation.id, ...(evidence.first ? [evidence.first.id] : []));
+      }
     }
     if (!result.hasBaseline) detail.push('Confirm compatibility against an approved specification before ordering.');
     detail.push('Confirm stock and delivery with the suppliers. Business-day estimates exclude weekends and use no holiday calendar.', ...reasons);
     const preferred = allocations[0];
-    return { ...common, title: title + ' · ' + (split ? 'Split across ' + count(allocations.length, 'supplier') : preferred.quote.fields.supplier),
+    return { ...common, recordIds: [...new Set(recordIds)], title: title + ' · ' + (split ? 'Split across ' + count(allocations.length, 'supplier') : preferred.quote.fields.supplier),
       summary: landed + ' delivered · ' + units + ' · estimated within due date', reasons: detail, proposal: split ? 'Split allocation' : 'Shortlist',
       cost, quantity: result.quantity, ...(split ? {
         allocations: allocations.map(offer => ({ quoteId: offer.quote.id, supplier: offer.quote.fields.supplier, units: offer.units, cents: offer.cost, delivery: offer.eta }))
@@ -68,6 +76,7 @@
     const horizon = Number.isInteger(options.horizonDays) && options.horizonDays >= 1 && options.horizonDays <= 180 ? options.horizonDays : 30;
     const max = Number.isInteger(options.maxResults) && options.maxResults >= 1 && options.maxResults <= 100 ? options.maxResults : 12;
     const assessment = options.assessment ?? core.assess(records, events, file?.decisions ?? {}, file?.reviewHistory ?? []);
+    const history = globalThis.RelaySuppliers?.build({ ...file, records }, { date: today, assessment });
     const issues = actions.build({ ...file, records }, { assessment, date: today }).filter(row => !row.cleared && !row.issue.decision)
       .map(({ issue, priority, reason }) => ({ id: issue.id, kind: issue.kind, title: issue.title, action: issue.action, certainty: issue.certainty,
         exposure: issue.exposure, evidence: issue.evidence, ids: issue.ids, recordIds: issue.ids, priority, reason }));
@@ -89,7 +98,7 @@
     }).sort((a, b) => (core.date(a.fields.due) ?? Infinity) - (core.date(b.fields.due) ?? Infinity) || a.id.localeCompare(b.id))
       .map(order => {
         const po = core.ref(order.fields.orderId), lines = orderCounts.get(po);
-        return supplierRecommendation(order, matchingQuotes(order, byOrder.get(po) ?? [], lines), assessment.specsBySku.get(core.ref(order.fields.sku)), today, lines);
+        return supplierRecommendation(order, matchingQuotes(order, byOrder.get(po) ?? [], lines), assessment.specsBySku.get(core.ref(order.fields.sku)), today, lines, history);
       });
     return { generatedFor: today, issues: issues.slice(0, max), recommendations: supplier.slice(0, max),
       counts: { issues: issues.length, supplier: supplier.length } };
