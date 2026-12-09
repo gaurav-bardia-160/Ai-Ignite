@@ -8,9 +8,17 @@
   const handover = globalThis.RelayHandover;
   const shiftBoard = globalThis.RelayShiftBoard;
   const guides = globalThis.RelayProblemGuides;
-  const views = { desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', handover: 'Shift handover', guides: 'Problem guides',
-    intake: 'Universal import', records: 'Business records', planning: 'Scenario planning' };
+  const firewall = globalThis.RelayFirewall;
+  const verification = globalThis.RelayVerification;
+  const commitments = globalThis.RelayCommitments;
+  const views = { 'my-work': 'My work', desk: 'Order desk', impact: 'Business impact', actions: 'Action queue', handover: 'Shift handover', guides: 'Problem guides',
+    intake: 'Universal import', records: 'Business records', planning: 'Scenario planning', verification: 'Invoice verification', commitments: 'Commitments' };
   const state = { mode: 'work', data: null, sample: null, staged: [], error: '', busy: false, notice: '', selected: '', typeFilter: '', query: '', issueFilter: 'Open', actionFilter: 'Active' };
+  const personPreference = 'relay-work-person-v1';
+  function savedPerson() {
+    try { return (localStorage.getItem(personPreference) ?? '').slice(0, 80); } catch { return ''; }
+  }
+  state.workPerson = savedPerson();
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('relay-business') : null;
   let host;
   let loading;
@@ -220,12 +228,13 @@
     const kind = record?.type ?? state.newType ?? 'order';
     const related = record ? result.links.filter(item => item.a === record.id || item.b === record.id) : [];
     const history = record ? file.events.filter(item => item.id === record.id).slice(-8).reverse() : [];
-    const checked = record && (!['invoice', 'payment', 'quote'].includes(kind) || core.currencyOf(record.fields) === 'INR');
+    const checked = record && kind !== 'receipt' && (!['invoice', 'payment', 'quote'].includes(kind) || core.currencyOf(record.fields) === 'INR');
     const supplier = core.supplierKey(record?.fields.supplier);
     const transactions = supplier ? file.records.filter(item => core.supplierKey(item.fields.supplier) === supplier) : [];
-    return `<section class="panel business-panel" id="business-record-detail" tabindex="-1"><div class="panel-heading"><h2>${record ? `${esc(core.types[kind].name)} · ${esc(summary(record))}` : 'New business record'}</h2><div>${record?.type === 'order' ? button('Open in order desk', 'open-desk', `data-record-id="${esc(record.id)}"`) : ''}${checked ? button('Open tool', 'run-legacy', `data-record-id="${esc(record.id)}"`) : ''}${record && !state.editing ? button('Edit record', 'edit-record') : ''}${button('Close', 'close-record')}</div></div><div class="business-body">
+    return `<section class="panel business-panel" id="business-record-detail" tabindex="-1"><div class="panel-heading"><h2>${record ? `${esc(core.types[kind].name)} · ${esc(summary(record))}` : 'New business record'}</h2><div>${record?.type === 'order' ? button('Open in order desk', 'open-desk', `data-record-id="${esc(record.id)}"`) : ''}${record?.type === 'invoice' ? button('Verify invoice', 'open-verification', `data-record-id="${esc(record.id)}"`) : ''}${checked ? button('Open tool', 'run-legacy', `data-record-id="${esc(record.id)}"`) : ''}${record && !state.editing ? button('Edit record', 'edit-record') : ''}${button('Close', 'close-record')}</div></div><div class="business-body">
       ${state.editing ? `<form class="business-form edit-form" data-business-form="record-edit">${record ? '' : `<label>Record type<select id="new-record-type">${typeOptions(kind)}</select></label>`}<div class="record-fields">${editFields(kind, record?.fields ?? {})}</div><button class="button button-dark button-small">Save and check impact</button></form>` : `<dl class="field-readout">${Object.entries(record.fields).map(([key, value]) => `<div><dt>${esc(core.fieldLabels[key])}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`}
       ${record?.type === 'spec' && (record.approved ? `<p>${badge('Approved baseline', 'green')}</p>` : `<form class="business-form decision-form" data-business-form="approve-spec"><p class="muted-copy">Approve this revision to use it as the comparison baseline. Existing approvals remain active until then.</p><label>Reviewer<input name="author" maxlength="80" required></label><label>Approval note<input name="note" maxlength="500" required></label><button class="button button-outline button-small">Approve specification</button></form>`)}
+      ${record?.type === 'quote' && !state.editing ? verification.quotePanel(file, record, ui) : ''}
       ${transactions.length ? `<h3 class="record-subheading">Supplier history</h3><p class="muted-copy">${transactions.filter(item => item.type === 'quote').length} quotes · ${transactions.filter(item => item.type === 'invoice').length} invoices · ${transactions.filter(item => item.type === 'payment').length} payment records</p>` : ''}
       ${related.length ? `<h3 class="record-subheading">Related records</h3><ul class="plain-list">${related.slice(0, 20).map(link => { const id = link.a === record.id ? link.b : link.a; return `<li>${recordLink(id, summary(byId(file, id)))} · ${esc(link.basis)} ${badge(link.confidence, link.confidence === 'Matched' ? 'green' : 'blue')}</li>`; }).join('')}</ul>` : ''}
       ${history.length ? `<details class="record-revisions"><summary>Revision history</summary><ul class="plain-list">${history.map(event => `<li><strong>${esc(event.type)}</strong> · ${esc(new Date(event.at).toLocaleString())}${event.changed?.length ? ` · ${esc(event.changed.slice(0, 8).map(key => `${core.fieldLabels[key]}: ${event.record.fields[key] || 'cleared'}`).join(' · '))}` : ''}${event.note ? `<br>${esc(event.author)} · ${esc(event.note)}` : ''}</li>`).join('')}</ul></details>` : ''}</div></section>`;
@@ -234,18 +243,39 @@
   function deskPage(file) {
     const entries = globalThis.RelayOrderDesk.build(file);
     const chosen = entries.find(entry => entry.order.id === state.deskOrder) ?? entries[0];
-    const head = headline('Order desk', 'Track what each order line is waiting on, from quotes through invoice and packaging review.');
+    const head = headline('Order desk', 'Track quoted, received, and billed quantities alongside payment and product checks.');
     if (!chosen) return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>No customer orders saved</h2><a href="#intake" class="button button-dark button-small">Import orders</a></div></section>`;
     const { order, stages, findings, ledger } = chosen;
     const visibleStatus = status => badge(status, status === 'Review needed' ? 'amber' : status === 'Awaiting records' ? 'blue' : status === 'Closed' ? 'muted' : 'green');
     return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Start handover', 'open-handover', `data-order-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
       <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
+      ${receivingPanel(chosen)}
       <div class="business-columns desk-stages">${stages.map(stage => `<section class="panel business-panel"><div class="panel-heading"><h2>${esc(stage.title)}</h2>${visibleStatus(stage.status)}</div><div class="business-body">
         ${stage.collected.length ? `<ul class="plain-list desk-links">${stage.collected.map(record => `<li>${esc(core.types[record.type].name)} ${recordLink(record.id, summary(record))}</li>`).join('')}</ul>` : '<p class="muted-copy">No matched records yet.</p>'}
         ${stage.gaps.length ? `<p class="muted-copy">Waiting for ${esc(stage.gaps.join(', ').toLowerCase())}.</p>` : ''}${stage.issues.length ? `<p class="muted-copy">${stage.issues.length} open finding(s).</p>` : ''}</div></section>`).join('')}</div>
       ${ledger.length ? `<section class="panel business-panel"><div class="panel-heading"><h2>Invoice and settlement totals</h2></div><div class="business-body"><div class="table-wrap"><table><thead><tr><th>Currency</th><th>Invoiced</th><th>Settled payments</th><th>Open balance</th><th>Excess paid</th></tr></thead><tbody>${ledger.map(entry => `<tr><td>${entry.currency}</td>${['invoiced','paid','open','excess'].map(key => `<td>${esc(core.money(entry[key], entry.currency))}</td>`).join('')}</tr>`).join('')}</tbody></table></div><p class="muted-copy">Uses linked invoices and settled payments in the same currency. Open and excess amounts are calculated per invoice.</p></div></section>` : ''}
       <section class="panel business-panel"><div class="panel-heading"><h2>Open findings for this order</h2></div><div class="business-body">${findings.length ? `<div class="auto-list">${findings.map(issue => `<article class="auto-queue-row"><div><h3>${esc(issue.title)}</h3><p>${esc(issue.evidence[0])}</p></div>${button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}"`)}</article>`).join('')}</div>` : '<p class="muted-copy">No open findings among the linked records.</p>'}</div></section>`;
+  }
+
+  function receivingPanel(entry) {
+    const { order, receiving, receipts } = entry;
+    const suppliers = [...new Set([...receipts, ...entry.stages.flatMap(stage => stage.collected)].map(record => record.fields.supplier).filter(Boolean))];
+    const draft = state.receiptDraft?.order === order.id ? state.receiptDraft : {};
+    const reference = order.fields.orderId && order.fields.sku;
+    return `<section class="panel business-panel"><div class="panel-heading"><h2>Goods receiving</h2><div>${reference ? button('Record delivery', 'receipt-form', `data-order-id="${esc(order.id)}"`) : button('Complete order details', 'record', `data-record-id="${esc(order.id)}"`)}</div></div>
+      <div class="business-body">${receiving.length ? `<div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Accepted</th><th>Rejected</th><th>Billed</th><th>Billing above receipts</th><th>Check</th></tr></thead>
+        <tbody>${receiving.map(row => `<tr><td>${esc(row.supplier)}</td>${['accepted', 'rejected', 'billed', 'unmatched'].map(key => `<td>${esc(row[key] ?? 'Unknown')}</td>`).join('')}<td>${esc(row.status)}</td></tr>`).join('')}</tbody></table></div>
+        <div class="linked-records">${receipts.map(record => recordLink(record.id, summary(record))).join('')}</div>` : '<p class="muted-copy">Record a delivery to compare accepted units with supplier invoices for this order line.</p>'}
+      ${reference && state.receiptOrder === order.id ? `<form class="business-form edit-form delivery-form" data-business-form="record-delivery" data-order-id="${esc(order.id)}" data-revision="${order.revision}">
+        <div class="record-fields"><label>Delivery reference<input name="receiptId" required maxlength="100" value="${esc(draft.receiptId)}"></label>
+        <label>Delivery supplier<input name="supplier" list="receiving-suppliers" required maxlength="160" value="${esc(draft.supplier)}"></label>
+        <label>Accepted units<input name="accepted" type="number" min="0" step="1" required value="${esc(draft.accepted)}"></label>
+        <label>Rejected units<input name="rejected" type="number" min="0" step="1" value="${esc(draft.rejected ?? '0')}"></label>
+        <label>Delivery date<input name="date" type="date" required value="${esc(draft.date || actions.today())}"></label>
+        <label>Received by<input name="receiver" maxlength="80" value="${esc(draft.receiver)}"></label></div>
+        <datalist id="receiving-suppliers">${suppliers.map(name => `<option value="${esc(name)}"></option>`).join('')}</datalist>
+        <div class="page-actions"><button class="button button-dark button-small">Save goods receipt</button>${button('Cancel', 'receipt-cancel')}</div></form>` : ''}</div></section>`;
   }
 
   function quotesFor(file, order) {
@@ -314,8 +344,9 @@
     loaded();
     if (state.mode === 'work' && !state.data) return '<p role="status">Loading local business records…</p>';
     const file = data();
-    const content = { desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage,
-      handover: () => shiftBoard.render(file, ui, state), guides: () => guides.render(file, ui, state) }[view](file);
+    const content = { 'my-work': () => globalThis.RelayMyWork.render(file, ui, state), desk: deskPage, impact: impactPage, actions: actionPage, intake: intakePage, records: recordsPage, planning: planningPage,
+      handover: () => shiftBoard.render(file, ui, state), guides: () => guides.render(file, ui, state),
+      verification: () => verification.render(file, ui, state), commitments: () => commitments.render(file, ui, state) }[view](file);
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
@@ -355,18 +386,31 @@
   function focusDetail() { document.getElementById('business-record-detail')?.focus(); }
   function click(element) {
     const action = element.dataset.business;
-    if (state.busy && ['mode', 'confirm-import', 'clear-inbox', 'toggle-row'].includes(action)) return;
+    if ((state.busy || state.commitmentBusy) && ['mode', 'confirm-import', 'clear-inbox', 'toggle-row'].includes(action)) return;
     const file = data();
     switch (action) {
       case 'mode':
         if (state.staged.length) { state.error = 'Save or clear the current import before switching workspaces.'; refresh(); return; }
-        state.mode = state.mode === 'work' ? 'example' : 'work'; state.sample ??= memory.example();
+        state.mode = state.mode === 'work' ? 'example' : 'work'; state.sample ??= memory.example({ team: true });
         Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null,
           deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null, planDate: null, allocationInput: null, allocation: null,
           actionOrder: '', actionOwner: '', openAction: '', actionFilter: 'Active', handoverDraft: null, handoverOrder: '', handoverIssue: '',
-          handoverOpen: '', guideTopic: '', guideQuery: '' }); refresh(); break;
+          handoverOpen: '', guideTopic: '', guideQuery: '', receiptDraft: null, receiptOrder: '', workPerson: state.mode === 'example' ? 'Mira Shah' : savedPerson(),
+          workFilter: 'My assignments', verificationId: state.mode === 'example' ? state.sample.records.find(item => item.label === 'IND-831')?.id : '',
+          verificationPolicyOpen: false, commitmentSource: null, commitmentProposals: null,
+          commitmentDraft: null, commitmentOpen: '' }); refresh(); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
       case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
+      case 'open-verification': state.verificationId = element.dataset.recordId; state.notice = ''; state.error = ''; host.navigate('verification'); break;
+      case 'sample-receipt':
+        if (state.mode !== 'example' || byId(file, state.verificationId)?.label !== 'IND-831') break;
+        commit(current => {
+          const invoice = byId(current, state.verificationId);
+          const receipt = core.makeRecord('receipt', { ...invoice.fields, receiptId: 'GR-222', accepted: '2', rejected: '0', receiver: 'Mira Shah' }, 'Example follow-up receipt');
+          return memory.save(current, [receipt]);
+        }, () => { state.notice = 'Two newly accepted units were added to the sample. The approval checkpoint has been recalculated.'; });
+        break;
+      case 'commitment-pick': state.commitmentDraft = state.commitmentProposals?.[Number(element.dataset.index)] ?? null; refresh(); break;
       case 'desk-planning': Object.assign(state, { planOrder: element.dataset.recordId, planQuantity: null, planQuote: null, planAlternative: null,
         scenario: null, allocationInput: null, allocation: null }); host.navigate('planning'); break;
       case 'desk-issue': {
@@ -384,6 +428,12 @@
         break;
       }
       case 'action-filter': state.actionFilter = element.dataset.value; refresh(); break;
+      case 'work-filter': state.workFilter = element.dataset.value; refresh(); break;
+      case 'open-brief': state.handoverOpen = element.dataset.briefId; state.notice = ''; host.navigate('handover');
+        setTimeout(() => [...document.querySelectorAll('[data-handover]')].find(item => item.dataset.handover === state.handoverOpen)?.scrollIntoView({ block: 'start' }), 60); break;
+      case 'receipt-form':
+        state.receiptOrder = element.dataset.orderId; refresh(); document.querySelector('.delivery-form input')?.focus(); break;
+      case 'receipt-cancel': state.receiptOrder = ''; state.receiptDraft = null; refresh(); break;
       case 'open-handover': {
         const issue = element.dataset.issueId ?? '';
         const issueIds = [...new Set([...(state.handoverDraft?.issueIds ?? []), issue].filter(Boolean))];
@@ -438,7 +488,9 @@
         const stages = entry.stages.map(stage => row(stage.title, stage.status, [stage.collected.map(summary).join(', '), stage.gaps.length ? `Waiting for ${stage.gaps.join(', ')}` : ''].filter(Boolean).join(' · ')));
         const findings = entry.findings.map(issue => row(issue.title, issue.certainty, `${issue.evidence.join(' | ')} · ${issue.action}`));
         const totals = entry.ledger.map(total => row('Invoice and settlement totals', total.currency, ['invoiced', 'paid', 'open', 'excess'].map(key => `${key}: ${core.money(total[key], total.currency)}`).join(' · ')));
-        host.export('relay-order-brief.csv', [heading, row('Order desk', entry.status, entry.order.fields.customer || ''), ...stages, ...totals, ...findings]);
+        const deliveries = entry.receiving.map(summary => row('Goods receiving', summary.status,
+          `${summary.supplier} · Accepted ${summary.accepted ?? 'unknown'} · Rejected ${summary.rejected ?? 'unknown'} · Billed ${summary.billed ?? 'unknown'} · Billing above receipts ${summary.unmatched ?? 'unknown'}`));
+        host.export('relay-order-brief.csv', [heading, row('Order desk', entry.status, entry.order.fields.customer || ''), ...stages, ...totals, ...deliveries, ...findings]);
         break;
       }
       case 'issue-filter': state.issueFilter = element.dataset.value; refresh(); break;
@@ -496,6 +548,7 @@
     }
     if (target.id === 'new-record-type') { state.newType = target.value; refresh(); return true; }
     if (target.id === 'desk-order') { state.deskOrder = target.value; refresh(); return true; }
+    if (target.id === 'verification-invoice') { state.verificationId = target.value; state.notice = ''; state.error = ''; refresh(); return true; }
     if (target.id === 'action-owner') { state.actionOwner = target.value; refresh(); return true; }
     if (target.dataset.actionStatus !== undefined) {
       target.form.elements.note.required = target.value === 'Done' || target.form.dataset.changed === 'true';
@@ -508,14 +561,100 @@
     return false;
   }
 
-  function submit(form) {
+  async function readCommitmentSource(values, method) {
+    if (state.commitmentBusy) return;
+    state.commitmentSource = { source: values.source, messageDate: values.messageDate };
+    state.commitmentProposals = null;
+    const quote = values.source.length <= 640 ? values.source.trim() : '';
+    if (method !== 'extract') { state.commitmentDraft = { quote }; refresh(); return; }
+    state.commitmentDraft = null;
+    state.commitmentBusy = true;
+    refresh();
+    try {
+      state.commitmentProposals = await commitments.extract(values.source, values.messageDate);
+    } catch (error) {
+      state.error = error.message;
+      state.commitmentDraft = { quote };
+      announce(error.message);
+    } finally {
+      state.commitmentBusy = false;
+      refresh();
+    }
+  }
+
+  function submit(form, submitter) {
     if (state.busy) return;
-    const formData = new FormData(form);
+    const formData = submitter ? new FormData(form, submitter) : new FormData(form);
     const values = Object.fromEntries(formData);
     const file = data();
     const action = form.dataset.businessForm;
     state.error = ''; state.notice = '';
     switch (action) {
+      case 'commitment-source': void readCommitmentSource(values, values.method); break;
+      case 'commitment-save':
+        state.commitmentDraft = values;
+        commit(current => commitments.save(current, { ...state.commitmentSource, ...values }), (_, after) => {
+          state.commitmentOpen = after.commitments.at(-1).id;
+          state.commitmentDraft = null;
+          state.notice = 'Reviewed commitment added.';
+        });
+        break;
+      case 'commitment-update': {
+        const { id, revision } = form.dataset;
+        state.commitmentOpen = id;
+        commit(current => commitments.update(current, id, { ...values, revision: Number(revision) }), () => { state.notice = 'Commitment outcome recorded.'; });
+        break;
+      }
+      case 'approve-quote': {
+        const { id, revision } = form.dataset;
+        commit(current => firewall.approveQuote(current, id, { ...values, revision: Number(revision) }), () => { state.notice = 'Quote terms approved.'; });
+        break;
+      }
+      case 'verify-invoice': {
+        const { id, signature } = form.dataset;
+        commit(current => firewall.reviewInvoice(current, id, { ...values, signature }), () => { state.notice = 'Invoice decision recorded.'; });
+        break;
+      }
+      case 'simulate-order': {
+        const { id } = form.dataset;
+        try {
+          state.orderScenario = { id, signature: firewall.evaluate(file, id).signature, result: firewall.simulateOrder(file, id, values.quantity) };
+        } catch (error) { state.error = error.message; state.orderScenario = null; }
+        refresh(); break;
+      }
+      case 'manager-review': {
+        const { id, base } = form.dataset;
+        commit(current => firewall.managerReview(current, id, { ...values, base }), () => { state.notice = 'Manager sign-off recorded.'; });
+        break;
+      }
+      case 'draft-invoice-policy':
+        state.verificationPolicyOpen = true;
+        commit(current => firewall.draftPolicy(current, values), () => { state.notice = 'Policy draft saved. A separate reviewer can activate it.'; });
+        break;
+      case 'publish-invoice-policy': {
+        const { id } = form.dataset;
+        commit(current => firewall.publishPolicy(current, { ...values, id }), () => { state.notice = 'Invoice policy activated.'; });
+        break;
+      }
+      case 'work-person':
+        state.workPerson = String(values.person ?? '').trim().slice(0, 80);
+        state.workFilter = 'My assignments';
+        if (state.mode === 'work') {
+          try { localStorage.setItem(personPreference, state.workPerson); } catch { /* Use the selection for this visit. */ }
+        }
+        refresh(); break;
+      case 'record-delivery': {
+        const { orderId, revision } = form.dataset;
+        state.receiptDraft = { ...values, order: orderId };
+        commit(current => {
+          const order = byId(current, orderId);
+          if (order?.type !== 'order' || order.revision !== Number(revision)) throw new Error('The order line changed. Check its details before recording the delivery.');
+          const receipt = core.makeRecord('receipt', { ...values, orderId: order.fields.orderId, sku: order.fields.sku }, 'Order desk');
+          if (current.records.some(record => (record.identity ?? record.id) === receipt.identity)) throw new Error('This receipt reference is already saved for the supplier and item. Open the saved receipt to review or correct it.');
+          return memory.save(current, [receipt]);
+        }, () => { state.receiptDraft = null; state.receiptOrder = ''; state.notice = 'Goods receipt saved. Invoice and order checks updated.'; });
+        break;
+      }
       case 'paste': if (String(values.text).trim()) state.staged.push(stage({ name: 'Pasted text', text: values.text })); refresh(); break;
       case 'handover-save': {
         const draft = shiftBoard.draftFrom(form);

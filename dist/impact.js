@@ -49,6 +49,7 @@
     quoteId: 'Quote number', available: 'Available quantity', unitPrice: 'Unit price', fees: 'Freight and fees', leadDays: 'Lead days',
     minQuantity: 'Minimum order quantity', validThrough: 'Valid through',
     invoiceId: 'Invoice number', total: 'Invoice total', subtotal: 'Subtotal', tax: 'Tax', date: 'Document date',
+    receiptId: 'Goods receipt number', accepted: 'Accepted units', rejected: 'Rejected units', receiver: 'Received by',
     paymentId: 'Payment reference', amount: 'Payment amount', status: 'Status', currency: 'Currency',
     voltage: 'Voltage', current: 'Current', connector: 'Connector', width: 'Mounting width', weight: 'Weight', cable: 'Cable length',
     pack: 'Pack quantity', barcode: 'Barcode', warning: 'Warning', country: 'Country of origin', title: 'Product name'
@@ -58,15 +59,25 @@
     order: { name: 'Customer order', group: 'Sales', required: ['orderId'], fields: ['orderId', 'customer', 'sku', 'title', 'quantity', 'unitPrice', 'currency', 'date', 'due', 'status'] },
     quote: { name: 'Supplier quotation', group: 'Purchasing', required: ['supplier'], fields: ['quoteId', 'orderId', 'sku', 'title', 'supplier', 'available', 'minQuantity', 'unitPrice', 'fees', 'leadDays', 'currency', 'date', 'validThrough', 'status', ...specs] },
     invoice: { name: 'Invoice', group: 'Finance', required: ['invoiceId', 'supplier'], fields: ['invoiceId', 'orderId', 'quoteId', 'supplier', 'sku', 'quantity', 'subtotal', 'tax', 'total', 'currency', 'date'] },
+    receipt: { name: 'Goods receipt', group: 'Receiving', required: ['receiptId', 'orderId', 'sku', 'supplier', 'accepted', 'date'], fields: ['receiptId', 'orderId', 'sku', 'supplier', 'accepted', 'rejected', 'date', 'receiver'] },
     payment: { name: 'Payment', group: 'Finance', required: ['invoiceId', 'amount'], fields: ['paymentId', 'invoiceId', 'supplier', 'amount', 'currency', 'date', 'status'] },
     spec: { name: 'Product specification', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
     listing: { name: 'Product listing', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] },
     packaging: { name: 'Packaging proof', group: 'Product and quality', required: ['sku'], fields: ['sku', 'title', ...specs] }
   };
-  const labelId = (kind, f) => ({ order: f.orderId, quote: f.quoteId || f.supplier, invoice: f.invoiceId, payment: f.paymentId || f.invoiceId, spec: f.sku, listing: f.sku, packaging: f.sku })[kind];
-  const recordKey = (kind, f) => `${kind}:${({ order: [f.orderId, f.sku], quote: f.quoteId ? [supplierKey(f.supplier), f.quoteId, f.sku] : [f.orderId, f.sku, supplierKey(f.supplier), f.date], invoice: [supplierKey(f.supplier), f.invoiceId], payment: f.paymentId ? [supplierKey(f.supplier), f.paymentId] : [f.invoiceId, supplierKey(f.supplier), f.date, f.amount], spec: [f.sku], listing: [f.sku || f.barcode || f.title], packaging: [f.sku || f.barcode || f.title] })[kind].map(ref).join('|')}`;
+  const labelId = (kind, f) => ({ order: f.orderId, quote: f.quoteId || f.supplier, invoice: f.invoiceId, receipt: f.receiptId, payment: f.paymentId || f.invoiceId, spec: f.sku, listing: f.sku, packaging: f.sku })[kind];
+  const recordKey = (kind, f) => `${kind}:${({ order: [f.orderId, f.sku], quote: f.quoteId ? [supplierKey(f.supplier), f.quoteId, f.sku] : [f.orderId, f.sku, supplierKey(f.supplier), f.date], invoice: [supplierKey(f.supplier), f.invoiceId], receipt: [supplierKey(f.supplier), f.receiptId, f.orderId, f.sku], payment: f.paymentId ? [supplierKey(f.supplier), f.paymentId] : [f.invoiceId, supplierKey(f.supplier), f.date, f.amount], spec: [f.sku], listing: [f.sku || f.barcode || f.title], packaging: [f.sku || f.barcode || f.title] })[kind].map(ref).join('|')}`;
   function missing(kind, fields) {
     if (['listing', 'packaging'].includes(kind) && (String(fields.title ?? '').trim() || String(fields.barcode ?? '').trim())) return [];
+    if (kind === 'receipt') {
+      const invalid = ['receiptId', 'orderId', 'sku'].filter(key => !ref(fields[key]));
+      if (!supplierKey(fields.supplier)) invalid.push('supplier');
+      if (date(fields.date) === null) invalid.push('date');
+      const accepted = integer(fields.accepted), rejected = receiptRejected(fields);
+      if (accepted === null || accepted === 0 && rejected === 0) invalid.push('accepted');
+      if (rejected === null || accepted !== null && safe(accepted + rejected) === null) invalid.push('rejected');
+      return invalid;
+    }
     return types[kind].required.filter(key => !String(fields[key] ?? '').trim());
   }
   function makeRecord(kind, fields, source = '') {
@@ -145,6 +156,120 @@
     const revisions = [...history.map(event => event.record).filter(Boolean), ...records];
     for (const record of revisions) if (record.type === 'spec' && record.approved) approved.set(ref(record.fields.sku), record);
     return approved;
+  }
+
+  function receiptRejected(fields) {
+    return String(fields.rejected ?? '').trim() ? integer(fields.rejected) : 0;
+  }
+
+  function receivedTotal(records, read) {
+    let total = 0;
+    for (const record of records) {
+      const units = read(record.fields);
+      if (units === null || !Number.isSafeInteger(total + units)) return null;
+      total += units;
+    }
+    return total;
+  }
+
+  // Estimate only when each invoice implies the same whole-cent pre-tax rate in a stated currency.
+  function receivingExposure(invoices, unmatched) {
+    let rate, currency;
+    for (const { fields } of invoices) {
+      const subtotal = amount(fields.subtotal), units = integer(fields.quantity), code = declaredCurrency(fields);
+      if (!code || subtotal === null || subtotal <= 0 || !units || subtotal % units !== 0) return null;
+      const each = subtotal / units;
+      if (rate !== undefined && (rate !== each || currency !== code)) return null;
+      rate = each;
+      currency = code;
+    }
+    const cents = safe(rate * unmatched);
+    return cents === null ? null : { cents, currency, label: 'Estimated pre-tax value of unmatched units' };
+  }
+
+  function reconcileReceipts(receipts, orders, invoices, link, issue) {
+    const summaries = new Map();
+    if (!receipts.length) return summaries;
+    const line = f => ref(f.orderId) && ref(f.sku) ? `${ref(f.orderId)}|${ref(f.sku)}` : '';
+    const source = f => line(f) && supplierKey(f.supplier) ? `${line(f)}|${supplierKey(f.supplier)}` : '';
+    const orderLines = groupBy(orders, item => line(item.fields));
+    const invoiceGroups = groupBy(invoices, item => source(item.fields));
+    const groups = new Map();
+    for (const receipt of receipts) {
+      const f = receipt.fields;
+      const fieldsToCheck = missing('receipt', f);
+      if (fieldsToCheck.length) issue('receipt-data', 'Goods receipt needs verification',
+        [`${receipt.label}: check ${fieldsToCheck.map(key => fieldLabels[key]).join(', ')}.`], [receipt],
+        'Check the signed receipt, item reference, date and unit counts before reconciling invoices.', 'Possible');
+      const matches = orderLines.get(line(f)) ?? [];
+      if (matches.length !== 1) {
+        if (line(f)) issue('receipt-unmatched', 'Goods receipt has no unique order line',
+          [`Receipt ${receipt.label} from ${f.supplier} names order ${f.orderId}, SKU ${f.sku}.`, `${matches.length} saved order lines match those references.`],
+          [receipt, ...matches], 'Verify the order reference and SKU or import the missing order line.', 'Possible');
+        continue;
+      }
+      const order = matches[0];
+      link(order, receipt, 'Goods receipt cites the same purchase order and SKU');
+      const key = source(f);
+      if (!key) continue;
+      if (!groups.has(key)) groups.set(key, { order, receipts: [], valid: true });
+      const group = groups.get(key);
+      group.receipts.push(receipt);
+      if (fieldsToCheck.length) group.valid = false;
+      if (!fieldsToCheck.length && receiptRejected(f) > 0) issue('receipt-rejected', 'Receiving recorded rejected units',
+        [`${f.supplier} · receipt ${receipt.label} on ${f.date} for ${f.orderId}, SKU ${f.sku}.`,
+          `${integer(f.accepted)} accepted and ${receiptRejected(f)} rejected.`], [receipt, order],
+        'Check the receiving note and confirm the replacement or credit with the supplier.');
+    }
+    for (const [key, group] of groups) {
+      const { order, receipts, valid } = group;
+      const bills = invoiceGroups.get(key) ?? [];
+      const seller = receipts[0].fields.supplier;
+      const accepted = valid ? receivedTotal(receipts, f => integer(f.accepted)) : null;
+      const rejected = valid ? receivedTotal(receipts, receiptRejected) : null;
+      const billed = bills.length ? receivedTotal(bills, f => {
+        const qty = integer(f.quantity);
+        const total = amount(f.total);
+        return qty > 0 && !(total !== null && total < 0) ? qty : null;
+      }) : null;
+      const unmatched = accepted !== null && billed !== null ? Math.max(0, billed - accepted) : null;
+      const related = [order, ...receipts, ...bills];
+      const evidence = [`${seller} · order ${order.label}, SKU ${order.fields.sku}.`,
+        ...receipts.map(item => `Receipt ${item.label}: ${item.fields.accepted ?? 'unknown'} accepted, ${item.fields.rejected || '0'} rejected.`),
+        ...bills.map(item => `Invoice ${item.label}: ${item.fields.quantity ?? 'unknown'} billed units.`)];
+      let status = 'Awaiting invoice';
+      if (accepted === null || rejected === null || bills.length && billed === null) {
+        status = 'Check source quantities';
+        issue('receipt-data', 'Receiving totals need verification', evidence, related,
+          'Check incomplete counts, credit documents and quantity ranges before reconciling this supplier.', 'Possible');
+      } else if (unmatched > 0) {
+        status = 'Billed above accepted';
+        const exposure = receivingExposure(bills, unmatched);
+        evidence.push(`${billed} billed less ${accepted} accepted leaves ${unmatched} units without matching recorded acceptance.`);
+        if (exposure) evidence.push(`Estimate uses ${money(exposure.cents / unmatched, exposure.currency)} per unit from the invoice subtotal, before tax.`);
+        issue('receipt-billing-gap', 'Billed units exceed recorded acceptance', evidence, related,
+          'Check for missing receipts, rejected goods, later shipments or credits before approving the invoice.', 'Documented', exposure);
+      } else if (billed !== null) status = accepted === billed ? 'Quantities match' : 'Partly billed';
+      if (bills.length === 1 && receipts.length === 1) link(receipts[0], bills[0], 'Same supplier, purchase order and SKU');
+      const rows = summaries.get(order.id) ?? [];
+      rows.push({ supplier: seller, accepted, rejected, billed, unmatched, status,
+        receiptIds: receipts.map(item => item.id), invoiceIds: bills.map(item => item.id) });
+      summaries.set(order.id, rows);
+    }
+    for (const [orderId, rows] of summaries) {
+      const order = orders.find(item => item.id === orderId);
+      const expected = integer(order.fields.quantity);
+      if (expected === null || rows.some(row => row.accepted === null)) continue;
+      const accepted = safe(rows.reduce((sum, row) => sum + row.accepted, 0));
+      if (accepted !== null && accepted > expected) {
+        const ids = new Set(rows.flatMap(row => row.receiptIds));
+        issue('receipt-over-order', 'Accepted units exceed the order quantity',
+          [`Order ${order.label} lists ${expected} units of ${order.fields.sku}.`,
+            `Receiving records list ${accepted} accepted units across ${ids.size} receipt line(s).`],
+          [order, ...receipts.filter(item => ids.has(item.id))], 'Check split deliveries and approved quantity changes against the receiving documents.');
+      }
+    }
+    return summaries;
   }
 
   function assess(records, history = [], decisions = {}, reviewHistory = []) {
@@ -355,9 +480,10 @@
         listings.forEach(listing => link(order, listing, 'Item SKU'));
       }
     }
+    const receivingByOrder = reconcileReceipts(byType.get('receipt') ?? [], orders, invoices, link, issue);
     const rank = { Documented: 0, Projected: 1, Possible: 2 };
     issues.sort((a, b) => Number(Boolean(a.decision)) - Number(Boolean(b.decision)) || rank[a.certainty] - rank[b.certainty] || Number(Boolean(b.exposure)) - Number(Boolean(a.exposure)) || b.recurrence - a.recurrence || a.title.localeCompare(b.title));
-    return { links: [...links.values()], issues, specsBySku };
+    return { links: [...links.values()], issues, specsBySku, receivingByOrder };
   }
 
   globalThis.RelayImpact = Object.freeze({ normalize, ref, supplierKey, date, amount, money, integer, types, fieldLabels, specs, missing, makeRecord,

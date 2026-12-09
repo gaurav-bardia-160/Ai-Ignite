@@ -35,7 +35,7 @@ async function stop(process) {
   try {
     await waitForApp(server);
     const response = await fetch(url);
-    assert.match(response.headers.get('content-security-policy'), /connect-src 'self' blob: data:/);
+    assert.match(response.headers.get('content-security-policy'), /(?:^|; )connect-src 'self' http:\/\/127\.0\.0\.1:11434 blob: data:;/);
     assert.equal((await fetch(`${url}missing.html`)).status, 404);
     browser = await chromium.launch({ executablePath: process.env.RELAY_CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
       args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'] });

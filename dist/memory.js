@@ -135,7 +135,7 @@
       cleared: earlier.issues.filter(issue => !newSignatures.has(issue.id)) };
   }
 
-  function example() {
+  function example({ team = false } = {}) {
     const now = new Date();
     const start = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
     const inDays = days => new Date(start + days * 864e5).toISOString().slice(0, 10);
@@ -159,9 +159,28 @@
       ['quote', { ...offer, quoteId: 'Q-632', supplier: 'Tern Components', available: '4', minQuantity: '4', unitPrice: '415', fees: '55' }],
       ['quote', { ...offer, quoteId: 'Q-633', supplier: 'Beacon Supply', available: '14', minQuantity: '1', unitPrice: '465', fees: '100' }]
     ];
+    if (team) {
+      const line = { orderId: 'PO-9751', sku: 'CAP-50' };
+      const supplier = { ...line, supplier: 'Indigo Moulding', currency: 'INR', date: today };
+      rows.push(
+        ['order', { ...line, customer: 'Summit Bottle Works', title: '50 mm closure', quantity: '10', unitPrice: '450', currency: 'INR', due: inDays(20) }],
+        ['spec', { sku: line.sku, title: '50 mm closure', width: '50 mm' }],
+        ['quote', { ...supplier, quoteId: 'IND-Q14', available: '15', unitPrice: '310', fees: '0', leadDays: '3', width: '5 cm' }],
+        ['receipt', { ...supplier, receiptId: 'GR-221', accepted: '8', rejected: '0', receiver: 'Mira Shah' }],
+        ['invoice', { ...supplier, invoiceId: 'IND-831', quoteId: 'IND-Q14', quantity: '10', subtotal: '3100', tax: '0', total: '3100' }]
+      );
+    }
     const values = rows.map(([kind, fields]) => impact.makeRecord(kind, fields, 'Example records'));
-    return values.filter(record => record.type === 'spec').reduce((file, record) =>
+    let file = values.filter(record => record.type === 'spec').reduce((file, record) =>
       approve(file, record.id, 'Example reviewer', 'Approved reference copy for the demonstration.'), save(blank(), values));
+    if (!team) return file;
+    const quote = file.records.find(record => record.label === 'IND-Q14');
+    file = globalThis.RelayFirewall.approveQuote(file, quote.id, { revision: quote.revision, author: 'Sample buyer', note: 'Price agreed against the revised order line.' });
+    const mismatch = globalThis.RelayActions.build(file).find(row => row.issue.kind === 'receipt-billing-gap');
+    file = globalThis.RelayActions.save(file, mismatch.id, { assignee: 'Mira Shah', due: today, status: 'To do',
+      note: 'Verify the last two units with receiving.', revision: 0, evidence: mismatch.evidence });
+    return globalThis.RelayHandover.save(file, { title: 'Closure delivery follow-up', author: 'Sample buyer', recipient: 'Mira Shah',
+      notes: 'Check the final two accepted closures before approving the invoice.', issueIds: [mismatch.id] }, { id: 'sample-closure-handover' });
   }
 
   globalThis.RelayMemory = Object.freeze({ blank, load, write, save, approve, decide, effect, example });

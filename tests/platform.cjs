@@ -103,6 +103,43 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.screenshot({ path: join(__dirname, 'platform-planning.png'), fullPage: true });
     await page.getByRole('button', { name: 'Return to working records' }).click();
 
+    await page.goto(`${url}#verification`);
+    await page.getByRole('button', { name: 'Try a linked example' }).click();
+    await page.getByText('Billed units exceed recorded acceptance', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Approve verified invoice' }).count(), 0);
+    await page.getByLabel('Invoice reviewer').fill('Sample reviewer');
+    await page.getByLabel('Invoice decision note').fill('Await the receiving evidence for two units.');
+    await page.getByRole('button', { name: 'Record hold' }).click();
+    await page.getByText(/Held by Sample reviewer/).waitFor();
+    await page.getByRole('button', { name: 'Add sample follow-up receipt' }).click();
+    await page.getByText('The evidence now satisfies the checks. Review the correction before approving.').waitFor();
+    await page.getByLabel('What if the customer changes the quantity?').fill('5');
+    await page.getByRole('button', { name: 'Test quantity change' }).click();
+    await page.getByText('Hypothetical · 10 → 5 units · Verified → Contradictory', { exact: true }).waitFor();
+    await page.getByLabel('Invoice reviewer').fill('Sample reviewer');
+    await page.getByLabel('Invoice decision note').fill('Verified receiving and the approved quotation.');
+    await page.getByRole('button', { name: 'Approve verified invoice' }).click();
+    await page.locator('.review-record').getByText('Sample reviewer', { exact: true }).waitFor();
+    await page.screenshot({ path: join(__dirname, 'verification.png'), fullPage: true });
+    await page.goto(`${url}#my-work`);
+    await page.getByRole('heading', { name: 'Assigned to Mira Shah' }).waitFor();
+    await page.getByRole('button', { name: 'Open handover', exact: true }).click();
+    await page.getByText('Closure delivery follow-up', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Return to working records' }).click();
+
+    await page.goto(`${url}#commitments`);
+    const correspondence = 'We will credit USD 8.50 on order JW-952 after you send the inspection photos.';
+    await page.getByLabel('Original correspondence').fill(correspondence);
+    await page.getByRole('button', { name: 'Record manually' }).click();
+    await page.getByLabel('Commitment type').selectOption('Discount');
+    await page.getByLabel('Promise summary').fill('Conditional USD 8.50 credit');
+    assert.equal(await page.getByLabel('Exact quote from the message').inputValue(), correspondence);
+    await page.getByLabel('Supplier', { exact: true }).fill('Cairn Engineering');
+    await page.getByLabel('Order reference').fill('JW-952');
+    await page.getByLabel('Commitment reviewer').fill('A. Calder');
+    await page.getByRole('button', { name: 'Track commitment' }).click();
+    await page.getByText('Conditional USD 8.50 credit', { exact: true }).waitFor();
+
     await page.goto(`${url}#intake`);
     await page.getByLabel('Paste text').fill('Bill issued to Assembly Desk\nInvoice no: BL-792\nVendor: Dune Fasteners\nTaxable amount: 678.99\nTax: 81.48\nAmount due: 760.47');
     await page.getByRole('button', { name: 'Analyse text' }).click();

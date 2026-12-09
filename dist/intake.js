@@ -2,6 +2,10 @@
   'use strict';
   const { normalize, types, fieldLabels, missing, makeRecord } = globalThis.RelayImpact;
   const aliasGroups = {
+    receiptId: ['grn', 'grn no', 'grn number', 'grn reference', 'goods receipt no', 'goods receipt number', 'goods receipt note', 'goods received note', 'receiving report', 'receiving report no', 'receiving note no', 'receipt no', 'receipt number', 'receipt id', 'receipt reference'],
+    accepted: ['accepted', 'good units', 'accepted units', 'units accepted', 'accepted quantity', 'quantity accepted', 'accepted qty', 'qty accepted', 'passed inspection'],
+    rejected: ['rejected', 'rejected units', 'units rejected', 'rejected quantity', 'quantity rejected', 'rejected qty', 'qty rejected', 'failed inspection'],
+    receiver: ['receiver', 'received by', 'inspected by', 'receiving clerk'],
     orderId: ['po', 'po no', 'po number', 'po reference', 'customer po', 'purchase order number', 'order id', 'order reference', 'order no', 'order number'],
     customer: ['buyer', 'customer name', 'client', 'ordered by', 'bill to', 'sold to'], due: ['delivery date', 'deliver by', 'required by', 'due date', 'need by', 'requested delivery', 'delivery deadline'],
     sku: ['product sku', 'item sku', 'product code', 'item code', 'item number', 'part number', 'model', 'model number'], quantity: ['qty', 'units', 'ordered quantity', 'order quantity', 'billed quantity', 'on hand', 'pieces', 'count'],
@@ -10,7 +14,7 @@
     minQuantity: ['moq', 'minimum quantity', 'minimum lot size', 'min order qty'], validThrough: ['valid until', 'validity date', 'quote expiry', 'expiry date', 'expiration date'],
     unitPrice: ['rate', 'price per unit', 'price each', 'unit rate', 'unit cost', 'selling price'], fees: ['shipping', 'shipping charge', 'freight', 'fees', 'delivery charge', 'handling', 'delivery fee'], leadDays: ['lead time', 'lead time days', 'delivery days', 'estimated delivery days'],
     invoiceId: ['invoice', 'invoice id', 'invoice ref', 'invoice no', 'inv no', 'bill no', 'bill number', 'invoice reference'], total: ['total', 'grand total', 'total payable', 'amount due', 'total due', 'invoice amount'],
-    subtotal: ['sub total', 'net amount', 'taxable amount', 'before tax'], tax: ['gst', 'vat', 'total tax', 'gst amount'], date: ['date', 'invoice date', 'order date', 'quote date', 'payment date', 'issued', 'bill date', 'settled on', 'posting date'],
+    subtotal: ['sub total', 'net amount', 'taxable amount', 'before tax'], tax: ['gst', 'vat', 'total tax', 'gst amount'], date: ['date', 'invoice date', 'order date', 'quote date', 'payment date', 'issued', 'bill date', 'settled on', 'posting date', 'receipt date', 'received on', 'receiving date', 'inspection date', 'date received', 'grn date'],
     paymentId: ['transaction id', 'transaction reference', 'payment id', 'utr', 'bank reference', 'transfer reference', 'voucher number', 'reference no'], amount: ['paid amount', 'amount', 'settled amount', 'transfer amount', 'scheduled amount', 'debit'],
     status: ['payment status', 'order status', 'quote status', 'record status', 'state'], currency: ['ccy', 'currency code'],
     voltage: ['input voltage', 'rated voltage'], current: ['input current', 'rated current'], connector: ['plug', 'connection'], width: ['width', 'mount width'],
@@ -22,6 +26,7 @@
   const signals = {
     order: ['orderId', 'customer', 'due', 'quantity'], quote: ['quoteId', 'supplier', 'available', 'unitPrice', 'fees', 'leadDays', 'minQuantity', 'validThrough'],
     invoice: ['invoiceId', 'supplier', 'subtotal', 'tax', 'total'], payment: ['paymentId', 'invoiceId', 'amount', 'status'],
+    receipt: ['receiptId', 'accepted', 'rejected', 'receiver'],
     spec: ['sku', 'current', 'connector', 'width', 'voltage'], listing: ['sku', 'title', 'weight', 'pack', 'cable'],
     packaging: ['sku', 'barcode', 'country', 'pack', 'warning']
   };
@@ -31,6 +36,7 @@
     quote: ['supplier quotation proposal commercial offer per unit price freight availability valid until lead time', 'proforma quote bid pricing dispatch delivery days quantity available unit rate shipping fee'],
     invoice: ['tax invoice accounts payable bill net amount total due taxable value grand total supplier issued', 'sales invoice remittance balance due invoice reference subtotal gst item charges amount payable'],
     payment: ['bank transfer receipt ledger transaction paid payment settled debit duplicate clearing beneficiary reference utr', 'payment advice accounts payable remittance transfer scheduled invoice settled reference settlement voucher status'],
+    receipt: ['goods receipt receiving inspection warehouse dock shipment accepted quantity rejected damaged supplier delivery GRN', 'goods received note receiving report inventory putaway inbound consignment quantities passed inspection received by storekeeper'],
     spec: ['approved specification engineering drawing datasheet nominal design requirements tolerances dc connector mounting width component current', 'product spec technical specification approved engineering revision electrical dimensions connector rating controlled document'],
     listing: ['product listing catalogue marketplace ecommerce online store listing features product copy shop weighs ships with pack size', 'catalog listing customer description merchandising includes cable weighs designed buy product details storefront'],
     packaging: ['packaging proof approved artwork label carton box barcode warning origin print packaging lot gtin net contents', 'printed package outer label case packaging artwork barcode country of origin pack quantity warning prepress']
@@ -76,14 +82,19 @@
     return rows;
   }
   const headerMatches = row => new Set(row.map(cell => aliases.get(normalize(cell))).filter(Boolean)).size;
+  const findHeader = rows => rows.slice(0, 12).findIndex(row => headerMatches(row) >= 2);
   function detectTable(text) {
     const candidates = [',', '\t', ';', '|'].map(delimiter => readDelimited(text, delimiter));
-    return candidates.filter(rows => (rows[0]?.length ?? 0) > 1 && rows.length > 1 && headerMatches(rows[0]) >= 2)
-      .sort((a, b) => headerMatches(b[0]) - headerMatches(a[0]))[0] ?? null;
+    return candidates.map(rows => ({ rows, index: findHeader(rows) })).filter(({ rows, index }) => index >= 0 && rows.length > index + 1)
+      .sort((a, b) => headerMatches(b.rows[b.index]) - headerMatches(a.rows[a.index]))[0]?.rows ?? null;
   }
   function put(fields, key, raw) {
-    if (!key || !raw || fields[key]) return;
+    if (!key || raw == null || raw === '' || fields[key]) return;
     const value = String(raw).trim();
+    if (key === 'accepted' || key === 'rejected') {
+      fields[key] = value.match(/^(\d+)\s*(?:units?|pcs?|pieces?)?$/i)?.[1] ?? value;
+      return;
+    }
     const quantity = ['quantity', 'available', 'leadDays', 'minQuantity'].includes(key);
     fields[key] = quantity ? value.match(/^\d+(?=\s*(?:days?|units?|pcs?|pieces?)?$)/i)?.[0] ?? value : value;
     if (key === 'fees' && /^(?:free|included|none)$/i.test(value)) fields[key] = '0';
@@ -106,6 +117,15 @@
     for (const [key, pattern] of Object.entries(attributes)) put(fields, key, text.match(pattern)?.[1]?.trim().replace(/\bvolts?\b/i, 'V'));
     return fields;
   }
+  // Header references apply to a single receiving document. Item quantities stay with their own SKU.
+  function receiptLines(text) {
+    const blocks = text.split(/\n(?=[ \t]*(?:sku|item code|product code|part number|item sku|product sku)\s*[:=])/i);
+    if (blocks.length < 3) return [proseFields(text)];
+    const heading = proseFields(blocks[0]);
+    const shared = Object.fromEntries(['receiptId', 'supplier', 'orderId', 'date', 'receiver'].filter(key => heading[key]).map(key => [key, heading[key]]));
+    const items = heading.sku ? blocks : blocks.slice(1);
+    return items.map(item => ({ ...shared, ...proseFields(item) }));
+  }
   function classify(fields, text, header) {
     const vector = features(text);
     const result = Object.keys(types).map(kind => {
@@ -126,7 +146,10 @@
       for (const [key, value] of Object.entries(invoice)) if (value) put(fields, labels[key], value);
       if (!fields.total) put(fields, 'total', fields.amount);
     }
-    if (kind === 'payment' && !fields.amount) put(fields, 'amount', fields.total);
+    if (kind === 'payment') {
+      if (!fields.amount) put(fields, 'amount', fields.total);
+      if (!fields.paymentId) put(fields, 'paymentId', fields.receiptId);
+    }
     if (kind === 'quote' && !fields.available) put(fields, 'available', fields.quantity);
     if (kind === 'order' && !header.length) {
       const existing = globalThis.RelayEngine.run('orders', ['Imported document', text]);
@@ -141,21 +164,24 @@
   function inspect(input, forced) {
     const text = String(input.text ?? '').replace(/^\uFEFF/, '').slice(0, 1300000);
     const table = input.rows?.length ? input.rows : detectTable(text);
-    const headerIndex = table ? table.slice(0, 12).findIndex(row => headerMatches(row) >= 2) : -1;
+    const headerIndex = table ? findHeader(table) : -1;
     if (table && headerIndex < 0 && !text) return { error: 'No recognisable headings found. Add headings like Purchase order, SKU, and Quantity, or paste the data as text.' };
     const header = headerIndex >= 0 ? table[headerIndex].map(cell => aliases.get(normalize(cell))) : [];
     const rows = headerIndex >= 0 ? table.slice(headerIndex + 1).filter(row => row.some(Boolean)) : [];
-    const initial = proseFields(text);
+    const preamble = headerIndex > 0 ? table.slice(0, headerIndex).map(row => row.filter(Boolean).join(': ')).join('\n') : '';
+    const initial = proseFields(header.length ? preamble : text);
     const result = classify(initial, [input.name, input.sheet, text.slice(0, 2500), ...(table?.[headerIndex] ?? [])].join(' '), header);
     const kind = forced || result.kind;
     const common = [];
     if (header.length) {
       for (const row of rows.slice(0, 250)) {
-        const fields = {};
+        const fields = kind === 'receipt' ? Object.fromEntries(['receiptId', 'supplier', 'orderId', 'date', 'receiver']
+          .filter(key => initial[key] && !header.includes(key)).map(key => [key, initial[key]])) : {};
         row.forEach((value, index) => put(fields, header[index], value));
         common.push(...enrich(kind, fields, '', header));
       }
-    } else common.push(...enrich(kind, initial, text));
+    } else if (kind === 'receipt') common.push(...receiptLines(text));
+    else common.push(...enrich(kind, initial, text));
     const candidates = common.map((fields, index) => ({ record: makeRecord(kind, fields, [input.name, input.sheet, header.length ? `data row ${index + 1}` : ''].filter(Boolean).join(' · ')), missing: missing(kind, fields) }));
     const notes = [];
     if (Number.isFinite(input.confidence)) notes.push(`OCR engine reported ${Math.round(input.confidence)}% text confidence. Compare important fields with the document.`);

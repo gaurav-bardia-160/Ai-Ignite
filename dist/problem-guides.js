@@ -39,6 +39,24 @@
       escalate: 'Invoice reviewer before posting a disputed invoice.',
       route: ['desk', 'Open Order desk']
     },
+    receiving: {
+      title: 'Goods receipt and billed quantity checks',
+      terms: 'GRN warehouse dock receiving inspection accepted rejected short shipment billed quantity',
+      kinds: {
+        'receipt-unmatched': 'Receipt needs an order line match',
+        'receipt-data': 'Receiving details need verification',
+        'receipt-rejected': 'Delivery includes rejected units',
+        'receipt-billing-gap': 'Billed units exceed accepted units',
+        'receipt-over-order': 'Accepted units exceed ordered quantity'
+      },
+      steps: [
+        'Match the goods receipt, purchase order, and item code to the supplier and receiving date.',
+        'Count accepted and rejected units separately for each delivery. Verify partial deliveries and corrections against the inspection notes.',
+        'Compare accepted units with the quantities billed. Record any discrepancy and send the supporting references to the receiving and invoice reviewers.'
+      ],
+      escalate: 'Receiving supervisor and accounts payable when the physical count and supplier bill disagree.',
+      route: ['desk', 'Open Order desk']
+    },
     orders: {
       title: 'Missing or conflicting order details',
       terms: 'purchase po customer sku item code order line incomplete mismatch',

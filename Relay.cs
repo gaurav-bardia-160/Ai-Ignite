@@ -15,7 +15,7 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Relay Operations")]
 [assembly: AssemblyProduct("Relay Operations")]
 [assembly: AssemblyDescription("Offline purchasing, invoice review, and quality checks")]
-[assembly: AssemblyVersion("8.0.0.0")]
+[assembly: AssemblyVersion("9.0.0.0")]
 
 internal static class Relay
 {
@@ -83,7 +83,7 @@ internal static class Relay
 
     private sealed class LocalWorkspace : IDisposable
     {
-        private const string ContentPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: data:; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+        private const string ContentPolicy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:11434 blob: data:; img-src 'self' data: blob:; font-src 'self' data: blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
         private static readonly Dictionary<string, string> Mime = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             { ".html", "text/html; charset=utf-8" }, { ".css", "text/css; charset=utf-8" },

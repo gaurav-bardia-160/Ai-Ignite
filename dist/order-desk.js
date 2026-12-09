@@ -43,12 +43,13 @@
     return group(records, 'order').map(order => {
       const directly = lookup(neighbours.get(order.id));
       const invoices = group(directly, 'invoice');
+      const receipts = group(directly, 'receipt');
       const quotes = group(directly, 'quote');
       const approved = assessment.specsBySku.get(core.ref(order.fields.sku));
       const listings = group(directly, 'listing');
       const proofs = group(directly, 'packaging');
       const payments = lookup(new Set(invoices.flatMap(invoice => [...(neighbours.get(invoice.id) ?? [])]))).filter(record => record.type === 'payment');
-      const scope = new Set([order, ...invoices, ...quotes, ...payments, ...listings, ...proofs, approved].filter(Boolean).map(record => record.id));
+      const scope = new Set([order, ...invoices, ...receipts, ...quotes, ...payments, ...listings, ...proofs, approved].filter(Boolean).map(record => record.id));
       const findings = openIssues.filter(item => item.ids.some(id => scope.has(id)));
       const forStage = types => findings.filter(item => item.ids.some(id => types.includes(byId.get(id)?.type)));
       const stage = (title, collected, gaps, issues = []) => ({ title, collected, gaps, issues,
@@ -65,7 +66,7 @@
       ];
       const closed = ['closed', 'delivered', 'fulfilled', 'cancelled', 'canceled'].includes(core.normalize(order.fields.status));
       const status = closed ? 'Closed' : findings.length ? 'Review needed' : stages.some(item => item.gaps.length) ? 'Awaiting records' : 'Ready for sign-off';
-      return { order, stages, findings, status, ledger: ledger(invoices, payments, neighbours) };
+      return { order, stages, findings, status, receipts, receiving: assessment.receivingByOrder.get(order.id) ?? [], ledger: ledger(invoices, payments, neighbours) };
     }).sort((a, b) => Number(a.status === 'Closed') - Number(b.status === 'Closed') || (core.date(a.order.fields.due) ?? Infinity) - (core.date(b.order.fields.due) ?? Infinity) || a.order.label.localeCompare(b.order.label));
   }
 

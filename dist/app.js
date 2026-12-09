@@ -80,7 +80,7 @@
 
   function renderNav(id) {
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('desk', 'Order desk', 'orders')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
+    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('my-work', 'My work', 'check')}${navLink('desk', 'Order desk', 'orders')}${navLink('verification', 'Invoice verification', 'check')}${navLink('commitments', 'Commitments', 'history')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
       <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
   }
 
@@ -524,6 +524,10 @@
   const finder = $('#tool-finder');
   const finderQuery = $('#finder-query');
   const employeeTools = [
+    { id: 'commitments', icon: 'history', title: 'Commitments', desc: 'Review supplier and customer promises against business records.', group: 'Operations' },
+    { id: 'verification', icon: 'check', title: 'Invoice verification', desc: 'Review order, approved price, goods receipt, and payment evidence before approving.', group: 'Finance' },
+    { id: 'my-work', icon: 'check', title: 'My work', desc: 'See assigned actions, deadlines, and incoming handovers.', group: 'Operations' },
+    { id: 'desk', icon: 'orders', title: 'Order desk', desc: 'Record goods receipts and compare accepted and invoiced quantities.', group: 'Purchasing' },
     { id: 'handover', icon: 'history', title: 'Shift handover', desc: 'Pass open work and next steps to the incoming shift.', group: 'Operations' },
     { id: 'guides', icon: 'file', title: 'Problem guides', desc: 'Find team procedures and escalation steps.', group: 'Operations' }
   ];
@@ -715,7 +719,7 @@
   });
   document.addEventListener('submit', event => {
     if (event.target.dataset.automationForm) { event.preventDefault(); void automation.submit(event.target); return; }
-    if (event.target.dataset.businessForm) { event.preventDefault(); business.submit(event.target); return; }
+    if (event.target.dataset.businessForm) { event.preventDefault(); business.submit(event.target, event.submitter); return; }
     if (event.target.id === 'finder-form') {
       event.preventDefault();
       $('[data-finder-tool]', finder)?.click();

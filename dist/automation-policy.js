@@ -121,6 +121,7 @@
           reasons.push('This item resembles an existing record without a SKU. Check whether the records refer to the same item.');
         }
         if (financial.has(record.type)) reasons.push('Financial records require review.');
+        else if (record.type === 'receipt') reasons.push('Goods receipts require a receiving review. Check the supplier, order line, and accepted and rejected counts against the inspection record.');
         else if (record.type === 'spec') reasons.push('Specifications require review and separate approval.');
         else if (!supported.has(record.type)) reasons.push('This record type requires review.');
         else reasons.push(...validation(record));

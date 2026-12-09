@@ -18,6 +18,20 @@ Use **Problem guides** to look up steps for payment, supplier, order, and qualit
 
 The Windows app, PDF and photo recognition, and saved workspace all run locally. Open the same browser profile to access previously saved records.
 
+## Try the approval checkpoint
+
+1. Open **Invoice verification** and choose **Try a linked example**. Invoice IND-831 bills ten closures. Receipt GR-221 records eight accepted units.
+2. Review the invoice, approved quote and receipt checks. Record a hold, then choose **Add sample follow-up receipt**. Relay reruns the checks and makes the verified invoice available for human approval.
+3. Enter five units in the quantity simulator. Review the hypothetical effects on receiving, billing and order value. Saved records are unaffected by a simulation.
+
+In working records, use **Order desk → Record delivery** or import a goods receipt through **Universal import**. Review and approve the current price from its quotation record. **Invoice verification** also supports an optional company amount threshold and a separate sign-off. Reviewer names and the decision history live in the local workspace.
+
+## Read commitments with a local model
+
+Relay can request structured commitment proposals from [Ollama](https://ollama.com/download/windows) running at `127.0.0.1:11434`. Provision [Qwen2.5 1.5B](https://ollama.com/library/qwen2.5:1.5b) once with `ollama pull qwen2.5:1.5b`, using the local model with cloud features disabled. The model is a separate download. Once provisioned, message extraction can run with internet access disconnected. The manual commitment form and all business checks work without the model.
+
+Open **Commitments**, enter the message and its date, then review the proposals against the quoted evidence. Confirm dates and conditions before tracking a commitment. Relay stores the source text you choose to save and links later evidence by supplier and order reference. Confirm fulfillment with a supporting record and note.
+
 ## Build from source
 
 Open PowerShell at the repository root on Windows. The build uses the Windows .NET Framework compiler and bundles the application and its vendor assets into one executable.
