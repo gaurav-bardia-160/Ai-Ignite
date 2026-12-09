@@ -29,6 +29,8 @@
   <script defer src="./automation-policy.js"></script>
   <script defer src="./automation-plans.js"></script>
   <script defer src="./automation.js"></script>
+  <script defer src="./attention.js"></script>
+  <script defer src="./revisions.js"></script>
   <script defer src="./business.js"></script>
   <script defer src="./app.js"></script>
 </head>
@@ -36,25 +38,29 @@
   <a class="skip" href="#main">Skip to content</a>
   <div class="layout">
     <aside class="sidebar" id="sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="#overview">
-        <span class="brand-mark" data-icon="relay" aria-hidden="true"></span>
-        <span><strong>Relay</strong><small>Operations</small></span>
-      </a>
-      <nav id="navigation" aria-label="Tools"></nav>
+      <div class="sidebar-header">
+        <a class="brand" href="#overview">
+          <span class="brand-mark" data-icon="relay" aria-hidden="true"></span>
+          <span><strong>Relay</strong><small>Operations</small></span>
+        </a>
+        <button type="button" class="icon-button drawer-close" id="drawer-close" aria-label="Close workspace navigation" data-icon="close"></button>
+      </div>
+      <nav id="navigation" aria-label="Workspace pages"></nav>
       <div class="sidebar-foot"><span class="device-mark" data-icon="device" aria-hidden="true"></span><div><strong>Local workspace</strong><small>Data stays on this device</small></div></div>
     </aside>
-    <div class="workspace">
+    <div id="drawer-backdrop" aria-hidden="true" hidden></div>
+    <div class="workspace" id="workspace">
       <header class="topbar">
         <div class="breadcrumb"><button class="icon-button menu-button" id="menu-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="Open menu" data-icon="menu"></button><span class="crumb-root">Operations</span><span class="crumb-divider">/</span><span id="breadcrumb">Overview</span></div>
-        <div class="topbar-actions"><button class="button button-outline button-small find-trigger" id="find-tool" aria-label="Find a tool" title="Find a tool (Ctrl+K)"><span data-icon="search" aria-hidden="true"></span><span>Find a tool</span><kbd aria-hidden="true">Ctrl K</kbd></button><span class="offline-label"><span data-icon="device" aria-hidden="true"></span> Offline</span></div>
+        <div class="topbar-actions"><button class="button button-outline button-small find-trigger" id="find-tool" aria-label="Search workspace" title="Search workspace (Ctrl+K)"><span data-icon="search" aria-hidden="true"></span><span>Search workspace</span><kbd aria-hidden="true">Ctrl K</kbd></button><span class="offline-label"><span data-icon="device" aria-hidden="true"></span> Offline</span></div>
       </header>
       <main id="main" tabindex="-1"></main>
     </div>
   </div>
   <dialog class="finder" id="tool-finder" aria-labelledby="finder-title">
-    <div class="finder-heading"><h2 id="finder-title">Find a tool</h2><button class="icon-button" id="close-finder" aria-label="Close tool finder" data-icon="close"></button></div>
-    <form id="finder-form" role="search"><label class="sr-only" for="finder-query">Search tools</label><span data-icon="search" aria-hidden="true"></span><input id="finder-query" type="search" autocomplete="off" placeholder="Search by tool or task" autofocus></form>
-    <nav id="finder-results" aria-label="Matching tools"></nav>
+    <div class="finder-heading"><h2 id="finder-title">Search workspace</h2><button class="icon-button" id="close-finder" aria-label="Close search" data-icon="close"></button></div>
+    <form id="finder-form" role="search"><label class="sr-only" for="finder-query">Search workspace</label><span data-icon="search" aria-hidden="true"></span><input id="finder-query" type="search" autocomplete="off" placeholder="Page, invoice, purchase order, or SKU" autofocus></form>
+    <nav id="finder-results" aria-label="Search results"></nav>
   </dialog>
   <div id="announcement" class="sr-only" role="status" aria-live="polite"></div>
   <noscript><p class="noscript">Enable JavaScript to run the Relay operations checks.</p></noscript>

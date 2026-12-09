@@ -314,5 +314,23 @@
       valueChange: currency && Number.isSafeInteger(change) ? { cents: change, currency } : null };
   }
 
-  globalThis.RelayFirewall = Object.freeze({ evaluate, reviewInvoice, approveQuote, isQuoteApproved, draftPolicy, publishPolicy, managerReview, triggers, simulateOrder });
+  function missingReceipts(file, assessment) {
+    const orders = new Map();
+    for (const order of file.records.filter(record => record.type === 'order')) {
+      const key = [core.ref(order.fields.orderId), core.ref(order.fields.sku)].join('|');
+      orders.set(key, orders.has(key) ? null : order.id);
+    }
+    const matched = new Map([...assessment.receivingByOrder].map(([id, rows]) => [id, new Set(rows.flatMap(row => row.invoiceIds))]));
+    return file.records.filter(record => record.type === 'invoice').flatMap(invoice => {
+      const lines = core.invoiceDetails(invoice).rows.flatMap(row => {
+        const po = core.ref(row.fields.orderId), sku = core.ref(row.fields.sku);
+        const orderId = orders.get(`${po}|${sku}`);
+        return po && sku && orderId && !matched.get(orderId)?.has(invoice.id) ? [{ row, orderId }] : [];
+      });
+      return lines.length ? [{ invoice, lines }] : [];
+    });
+  }
+
+  globalThis.RelayFirewall = Object.freeze({ evaluate, reviewInvoice, approveQuote, isQuoteApproved, draftPolicy, publishPolicy, managerReview,
+    triggers, simulateOrder, missingReceipts });
 })();

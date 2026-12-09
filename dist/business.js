@@ -20,9 +20,13 @@
     try { return (localStorage.getItem(personPreference) ?? '').slice(0, 80); } catch { return ''; }
   }
   state.workPerson = savedPerson();
+  state.attentionFilter = 'All';
+  state.attentionLimit = 6;
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('relay-business') : null;
   let host;
   let loading;
+  let attentionCache;
+  let searchCache;
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
   const button = (label, action, data = '', primary = false) => `<button type="button" class="button ${primary ? 'button-dark' : 'button-outline'} button-small" data-business="${action}" ${data}>${label}</button>`;
   const option = (value, label, selected) => `<option value="${esc(value)}" ${selected ? 'selected' : ''}>${esc(label)}</option>`;
@@ -32,6 +36,7 @@
   const data = () => (state.mode === 'example' ? state.sample : state.data) ?? memory.blank();
   const impact = file => core.assess(file.records, file.events, file.decisions, file.reviewHistory);
   const byId = (file, id) => file.records.find(record => record.id === id);
+  const recordIdentities = file => new Map(file.records.map(record => [record.identity ?? record.id, record]));
   const summary = record => record?.label || 'Unlabelled record';
   const statusColor = status => ({ Documented: 'amber', Projected: 'blue', Possible: 'muted', Confirmed: 'green', Dismissed: 'muted', 'Action approved': 'green' })[status] ?? 'muted';
   const recordLink = (id, text) => `<a href="#records" class="business-link" data-business="record" data-record-id="${esc(id)}">${esc(text)}</a>`;
@@ -39,25 +44,29 @@
   const ui = { esc, option, badge, button, headline, recordLink };
   const guideButton = issue => guides.topicFor(issue.kind) ? button('Open problem guide', 'open-guide', `data-kind="${esc(issue.kind)}"`) : '';
 
-  function refresh() { if (host && views[host.route()]) host.refresh(); }
+  function refresh() { if (host && (views[host.route()] || host.route() === 'overview')) host.refresh(); }
   function announce(text) { host.announce(text); }
   function loaded() {
     if (state.data || loading) return;
     loading = memory.load('work').then(file => { state.data = file; }, error => { state.error = `Local records are unavailable. ${error.message}`; state.data = memory.blank(); })
-      .finally(() => { loading = null; refresh(); });
+      .finally(() => { loading = null; refresh(); host?.searchUpdated?.(); });
   }
   if (channel) channel.onmessage = async () => {
     try {
       state.data = await memory.load('work');
-      if (host?.route() !== 'intake' && !state.editing && !document.activeElement?.matches('.business-form input, .business-form select, .business-form textarea')) refresh();
+      if (host?.route() !== 'intake' && !state.busy && !state.editing && !document.querySelector('.business-form[data-dirty]')) refresh();
+      host?.searchUpdated?.();
     } catch { /* The current view remains usable. */ }
   };
 
   async function commit(transform, success) {
     if (state.busy) return;
     const mode = state.mode;
+    const origin = document.querySelector('.business-view');
     state.error = ''; state.notice = ''; state.busy = true;
-    refresh();
+    origin?.setAttribute('aria-busy', 'true');
+    origin?.querySelector('.save-error')?.remove();
+    let keepDraft = false;
     try {
       let before;
       const apply = file => { before = file; return transform(file); };
@@ -65,8 +74,22 @@
       else { state.data = await memory.write('work', apply); channel?.postMessage('updated'); }
       success?.(before, mode === 'example' ? state.sample : state.data);
       if (state.notice) announce(state.notice);
-    } catch (error) { state.error = error.message; announce(error.message); }
-    finally { state.busy = false; refresh(); }
+    } catch (error) {
+      state.error = error.message;
+      if (error.name === 'StaleImportError' && mode === 'work') {
+        try { state.data = await memory.load('work'); } catch { /* The original save error is still displayed. */ }
+      }
+      keepDraft = Boolean(origin?.isConnected && origin.querySelector('.business-form[data-dirty]'));
+      if (keepDraft) {
+        const reload = error.name === 'StaleRecordError' ? button('Reload saved record', 'reload-record') : '';
+        origin.insertAdjacentHTML('afterbegin', `<div class="business-notice warn save-error"><p role="alert">${esc(error.message)}</p>${reload}</div>`);
+        origin.querySelector('.save-error').scrollIntoView({ block: 'nearest' });
+      } else announce(error.message);
+    } finally {
+      state.busy = false;
+      origin?.setAttribute('aria-busy', 'false');
+      if (!keepDraft) refresh();
+    }
   }
 
   function editFields(kind, fields, index = '', locked = false) {
@@ -178,30 +201,37 @@
   }
 
   function intakePage() {
+    const existing = recordIdentities(data());
+    state.importSnapshot = existing;
     const review = previewChanges(state.staged);
     const ready = state.staged.flatMap(doc => doc.analysis?.candidates ?? []).filter(item => item.included && !item.missing.length).length;
     return `${headline('Universal import', 'Add business records from PDFs, images, spreadsheets, or pasted text.')}
       <section class="panel business-panel"><div class="panel-heading"><h2>Import files or text</h2></div><div class="business-body intake-inputs"><label class="intake-drop" id="intake-drop"><strong>Drop or choose files</strong><span>PDF, PNG, JPG, WebP, XLSX, CSV, TSV, or TXT</span><input type="file" id="intake-files" multiple aria-label="Choose business files" accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.csv,.tsv,.txt" ${state.busy ? 'disabled' : ''}></label><form class="business-form intake-paste" data-business-form="paste"><label>Paste text<textarea name="text" rows="5" maxlength="1300000" placeholder="Paste an order, invoice, table, or notes…" required></textarea></label><button class="button button-outline button-small" ${state.busy ? 'disabled' : ''}>Analyse text</button></form></div></section>
       ${state.staged.length ? `<section class="panel business-panel"><div class="panel-heading"><h2>Review extracted records</h2>${button('Clear inbox', 'clear-inbox')}</div><div class="business-body"><p class="muted-copy">Confirm the record type and key fields. Missing required fields stay in this inbox. Saving a specification creates a draft for separate approval.</p>
-        ${state.staged.map((doc, index) => stagedDocument(doc, index)).join('')}
+        ${state.staged.map((doc, index) => stagedDocument(doc, index, existing)).join('')}
         ${review ? `<div class="import-impact"><strong>Projected impact of this import</strong><span>${review.affected.length} linked records · ${review.raised.length} new or changed findings · ${review.cleared.length} cleared</span>${review.raised.length ? `<ul class="plain-list">${review.raised.slice(0, 4).map(issue => `<li>${esc(issue.title)}</li>`).join('')}</ul>` : ''}</div>` : ''}
         <button type="button" class="button button-dark" data-business="confirm-import" ${ready && !state.busy ? '' : 'disabled'}>Save ${ready} reviewed record${ready === 1 ? '' : 's'}</button></div></section>` : ''}`;
   }
 
-  function stagedDocument(doc, index) {
+  function stagedDocument(doc, index, existing) {
     const result = doc.analysis;
     const title = [doc.input.name, doc.input.sheet].filter(Boolean).join(' · ');
     if (result.error) return `<div class="stage-document"><strong>${esc(title)}</strong>${info(result.error, 'warn')}</div>`;
-    const existing = new Map(data().records.map(record => [record.identity ?? record.id, record]));
     return `<div class="stage-document"><div class="stage-heading"><div><strong>${esc(title)}</strong><p>${esc(result.classification.certainty)}${result.classification.clues.length ? ` · Matched fields: ${esc(result.classification.clues.map(key => core.fieldLabels[key]).join(', '))}` : ''}</p></div><label>Record type<select data-intake-type="${index}">${typeOptions(result.kind)}</select></label></div>
       ${doc.automationId ? `<p class="muted-copy">Automation review · ${esc(doc.reasons.join(' '))}</p>` : ''}
       ${result.notes.map(note => `<p class="muted-copy">${esc(note)}</p>`).join('')}${result.classification.certainty === 'Review classification' && !doc.input.forced ? `<p class="muted-copy">Also consider ${result.classification.alternatives.map(kind => esc(core.types[kind].name.toLowerCase())).join(' or ')}. Confirm the type and fields before including this import.</p>` : ''}
       ${result.candidates.map((item, row) => {
         const saved = existing.get(item.record.identity ?? item.record.id);
-        const changes = saved ? Object.entries(item.record.fields).filter(([key, value]) => saved.fields[key] !== value) : [];
-        const status = item.missing.length ? `Missing ${item.missing.map(key => core.fieldLabels[key]).join(', ')}` : !item.included ? 'Excluded' : changes.length ? 'Updates saved record' : saved ? 'Already saved' : 'Ready for review';
+        const { changes, formats } = saved ? globalThis.RelayRevisions.compare(saved, item.record) : { changes: [], formats: [] };
+        const status = item.missing.length ? `Missing ${item.missing.map(key => core.fieldLabels[key]).join(', ')}`
+          : !item.included ? 'Excluded' : changes.length ? 'Updates saved record' : formats.length ? 'Equivalent formats' : saved ? 'Already saved' : 'Ready for review';
         const color = item.missing.length || changes.length ? 'amber' : item.included && !saved ? 'green' : 'muted';
-        return `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(status, color)}</summary>${changes.length ? `<div class="import-impact"><strong>Field changes if saved</strong><ul class="plain-list">${changes.map(([key, value]) => key === 'invoiceItems' ? '<li>Invoice line breakdown changed. Review the revised rows below.</li>' : `<li>${esc(core.fieldLabels[key])} · ${esc(saved.fields[key] || 'Empty')} → ${esc(value)}</li>`).join('')}</ul></div>` : ''}<form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div><div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`;
+        const list = entries => `<ul class="plain-list">${entries.map(entry => `<li>${esc(entry.message)}</li>`).join('')}</ul>`;
+        return `<details class="stage-row" ${state.openStage === `${index}-${row}` ? 'open' : ''}><summary>${esc(item.record.label || `Record ${row + 1}`)} ${badge(status, color)}</summary>
+        ${changes.length ? `<div class="import-impact"><strong>Field changes if saved</strong>${list(changes)}</div>` : ''}
+        ${formats.length ? `<details class="record-revisions"><summary>Equivalent values (${formats.length})</summary>${list(formats)}</details>` : ''}
+        <form class="business-form edit-form" data-business-form="stage-edit" data-doc="${index}" data-row="${row}"><div class="record-fields">${editFields(result.kind, item.record.fields, `${index}-${row}`)}</div>
+        <div class="page-actions"><button class="button button-outline button-small">Apply field edits</button>${button(item.included ? 'Exclude record' : 'Include record', 'toggle-row', `data-doc="${index}" data-row="${row}"`)}</div></form></details>`;
       }).join('') || '<p>No business rows were found.</p>'}</div>`;
   }
 
@@ -236,8 +266,9 @@
     const supplier = core.supplierKey(record?.fields.supplier);
     const transactions = supplier ? file.records.filter(item => core.supplierKey(item.fields.supplier) === supplier) : [];
     return `<section class="panel business-panel" id="business-record-detail" tabindex="-1"><div class="panel-heading"><h2>${record ? `${esc(core.types[kind].name)} · ${esc(summary(record))}` : 'New business record'}</h2><div>${record?.type === 'order' ? button('Open in order desk', 'open-desk', `data-record-id="${esc(record.id)}"`) : ''}${record?.type === 'invoice' ? button('Verify invoice', 'open-verification', `data-record-id="${esc(record.id)}"`) : ''}${checked ? button('Open tool', 'run-legacy', `data-record-id="${esc(record.id)}"`) : ''}${record && !state.editing ? button('Edit record', 'edit-record') : ''}${button('Close', 'close-record')}</div></div><div class="business-body">
-      ${state.editing ? `<form class="business-form edit-form" data-business-form="record-edit">${record ? '' : `<label>Record type<select id="new-record-type">${typeOptions(kind)}</select></label>`}<div class="record-fields">${editFields(kind, record?.fields ?? {})}</div><button class="button button-dark button-small">Save and check impact</button></form>` : `<dl class="field-readout">${Object.entries(record.fields).map(([key, value]) => `<div><dt>${esc(core.fieldLabels[key])}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`}
-      ${record?.type === 'spec' && (record.approved ? `<p>${badge('Approved baseline', 'green')}</p>` : `<form class="business-form decision-form" data-business-form="approve-spec"><p class="muted-copy">Approve this revision to use it as the comparison baseline. Existing approvals remain active until then.</p><label>Reviewer<input name="author" maxlength="80" required></label><label>Approval note<input name="note" maxlength="500" required></label><button class="button button-outline button-small">Approve specification</button></form>`)}
+      ${state.editing ? `<form class="business-form edit-form" data-business-form="record-edit" data-record-id="${esc(record?.id)}" data-record-revision="${esc(record?.revision)}" data-record-kind="${esc(kind)}">
+        ${record ? '' : `<div class="business-field"><label for="new-record-type">Record type</label><select id="new-record-type">${typeOptions(kind)}</select></div>`}<div class="record-fields">${editFields(kind, record?.fields ?? {})}</div><button class="button button-dark button-small">Save and check impact</button></form>` : `<dl class="field-readout">${Object.entries(record.fields).map(([key, value]) => `<div><dt>${esc(core.fieldLabels[key])}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`}
+      ${record?.type === 'spec' && (record.approved ? `<p>${badge('Approved baseline', 'green')}</p>` : `<form class="business-form decision-form" data-business-form="approve-spec" data-record-id="${esc(record.id)}" data-record-revision="${esc(record.revision)}"><p class="muted-copy">Approve this revision to use it as the comparison baseline. Existing approvals remain active until then.</p><label>Reviewer<input name="author" maxlength="80" required></label><label>Approval note<input name="note" maxlength="500" required></label><button class="button button-outline button-small">Approve specification</button></form>`)}
       ${record?.type === 'quote' && !state.editing ? verification.quotePanel(file, record, ui) : ''}
       ${transactions.length ? `<h3 class="record-subheading">Supplier history</h3><p class="muted-copy">${transactions.filter(item => item.type === 'quote').length} quotes · ${transactions.filter(item => item.type === 'invoice').length} invoices · ${transactions.filter(item => item.type === 'payment').length} payment records</p>
         ${button('Review supplier evidence', 'open-supplier', `data-supplier="${esc(supplier)}"`)}` : ''}
@@ -255,7 +286,7 @@
     return `${head}<section class="panel business-panel"><div class="panel-heading"><h2>Order line</h2><div>${button('Plan suppliers', 'desk-planning', `data-record-id="${esc(order.id)}"`)}${button('Order actions', 'open-action', `data-record-id="${esc(order.id)}"`)}${button('Start handover', 'open-handover', `data-order-id="${esc(order.id)}"`)}${button('Export order brief', 'desk-export', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body desk-summary"><div class="business-form"><label>Selected order line<select id="desk-order">${entries.map(entry => option(entry.order.id, `${summary(entry.order)} · ${entry.order.fields.sku || 'SKU not entered'} · ${entry.status}`, entry.order.id === order.id)).join('')}</select></label></div>
       <div><strong>${esc(order.fields.customer || 'Customer not entered')}</strong><p>${esc(order.fields.quantity || 'Unknown')} units · Needed by ${esc(order.fields.due || 'date not entered')}</p></div>${visibleStatus(chosen.status)}</div></section>
-      ${receivingPanel(chosen)}
+      ${receivingPanel(file, chosen)}
       ${sharedInvoices.length ? `<section class="panel business-panel"><div class="panel-heading"><h2>Invoices covering multiple order lines</h2></div><div class="business-body">
       <p class="muted-copy">Verify each document to see its line amounts, total, and payments.</p><div class="linked-records">
       ${sharedInvoices.map(record => button(esc(record.label), 'open-verification', `data-record-id="${esc(record.id)}"`)).join('')}</div></div></section>` : ''}
@@ -266,16 +297,17 @@
       <section class="panel business-panel"><div class="panel-heading"><h2>Open findings for this order</h2></div><div class="business-body">${findings.length ? `<div class="auto-list">${findings.map(issue => `<article class="auto-queue-row"><div><h3>${esc(issue.title)}</h3><p>${esc(issue.evidence[0])}</p></div>${button('Open finding', 'desk-issue', `data-issue-id="${esc(issue.id)}"`)}</article>`).join('')}</div>` : '<p class="muted-copy">No open findings among the linked records.</p>'}</div></section>`;
   }
 
-  function receivingPanel(entry) {
+  function receivingPanel(file, entry) {
     const { order, receiving, receipts } = entry;
     const suppliers = [...new Set([...receipts, ...entry.stages.flatMap(stage => stage.collected)].map(record => record.fields.supplier).filter(Boolean))];
     const draft = state.receiptDraft?.order === order.id ? state.receiptDraft : {};
     const reference = order.fields.orderId && order.fields.sku;
-    return `<section class="panel business-panel"><div class="panel-heading"><h2>Goods receiving</h2><div>${reference ? button('Record delivery', 'receipt-form', `data-order-id="${esc(order.id)}"`) : button('Complete order details', 'record', `data-record-id="${esc(order.id)}"`)}</div></div>
+    return `<section class="panel business-panel" id="goods-receiving"><div class="panel-heading"><h2>Goods receiving</h2><div>${reference ? button('Record delivery', 'receipt-form', `data-order-id="${esc(order.id)}"`) : button('Complete order details', 'record', `data-record-id="${esc(order.id)}"`)}</div></div>
       <div class="business-body">${receiving.length ? `<div class="table-wrap"><table><thead><tr><th>Supplier</th><th>Accepted</th><th>Rejected</th><th>Billed</th><th>Billing above receipts</th><th>Check</th></tr></thead>
         <tbody>${receiving.map(row => `<tr><td>${esc(row.supplier)}</td>${['accepted', 'rejected', 'billed', 'unmatched'].map(key => `<td>${esc(row[key] ?? 'Unknown')}</td>`).join('')}<td>${esc(row.status)}</td></tr>`).join('')}</tbody></table></div>
         <div class="linked-records">${receipts.map(record => recordLink(record.id, summary(record))).join('')}</div>` : '<p class="muted-copy">Record a delivery to compare accepted units with supplier invoices for this order line.</p>'}
       ${reference && state.receiptOrder === order.id ? `<form class="business-form edit-form delivery-form" data-business-form="record-delivery" data-order-id="${esc(order.id)}" data-revision="${order.revision}">
+        ${state.receiptInvoice ? `<p class="muted-copy">Delivery evidence for invoice ${esc(summary(byId(file, state.receiptInvoice)))}. Enter the accepted and rejected counts from the receipt.</p>` : ''}
         <div class="record-fields"><label>Delivery reference<input name="receiptId" required maxlength="100" value="${esc(draft.receiptId)}"></label>
         <label>Delivery supplier<input name="supplier" list="receiving-suppliers" required maxlength="160" value="${esc(draft.supplier)}"></label>
         <label>Accepted units<input name="accepted" type="number" min="0" step="1" required value="${esc(draft.accepted)}"></label>
@@ -375,6 +407,73 @@
     return `<div class="business-view" aria-busy="${state.busy}">${state.error ? info(state.error, 'warn') : ''}${state.notice ? info(state.notice) : ''}${state.busy ? info('Processing local records…') : ''}${content}</div>`;
   }
 
+  function renderOverview() {
+    loaded();
+    const filter = state.attentionFilter;
+    const file = state.mode === 'example' ? state.sample : state.data;
+    const date = actions.today();
+    if (file && (attentionCache?.file !== file || attentionCache?.date !== date)) {
+      attentionCache = { file, date, result: globalThis.RelayAttention.build(file, { date }) };
+    }
+    const { rows, sections } = attentionCache?.file === file && file ? attentionCache.result : { rows: [], sections: [] };
+    const selected = rows.filter(row => filter === 'All' || row.group === filter);
+    const labels = { 'open-verification': 'Verify invoice', 'open-action': 'Open action', 'open-commitment': 'Review commitment',
+      'open-brief': 'Read handover', 'open-supplier': 'View supplier evidence' };
+    const renderRow = row => {
+      const key = { 'open-verification': 'record-id', 'open-action': 'issue-id', 'open-commitment': 'commitment-id', 'open-brief': 'brief-id',
+        'open-supplier': 'supplier' }[row.route];
+      const tone = row.rank <= 1 ? 'amber' : row.rank <= 2 ? 'blue' : 'muted';
+      return `<li class="attention-row" data-attention-row="${esc(row.key)}"><div class="attention-main"><div class="attention-meta">${badge(row.status, tone)}
+        ${row.context ? `<span>${esc(row.context)}</span>` : ''}</div><h3>${esc(row.title)}</h3><p>${esc(row.detail)}</p>
+        ${row.exposure ? `<small>${esc(row.exposure.label)} · ${esc(core.money(row.exposure.cents, row.exposure.currency))}</small>` : ''}</div>
+        ${row.route === 'automation' ? '<a class="button button-outline button-small" href="#automation">Review imports</a>'
+          : button(labels[row.route], row.route, `data-${key}="${esc(row.id)}"`)}
+        </li>`;
+    };
+    return `<section class="panel attention-panel" aria-labelledby="attention-title"><div class="panel-heading"><h2 id="attention-title">Needs attention</h2>
+      <div class="page-actions">${state.mode === 'example' ? `${badge('Example workspace', 'blue')} ${button('Return to working records', 'mode')}`
+        : button('Try a linked example', 'mode')}<a class="button button-outline button-small" href="#my-work">My work</a></div></div>
+      <div class="attention-body">${state.error ? info(state.error, 'warn') : ''}
+      ${state.data || state.mode === 'example' ? `${rows.length ? `<div class="filters attention-tabs" role="group" aria-label="Filter work priorities">
+        ${sections.map(section => `<button class="filter ${section === filter ? 'active' : ''}" type="button" data-business="attention-filter"
+          data-value="${esc(section)}" aria-pressed="${section === filter}">${esc(section)}
+          <span>${section === 'All' ? rows.length : rows.filter(row => row.group === section).length}</span></button>`).join('')}</div>` : ''}
+        ${selected.length ? `<ul class="attention-list">${selected.slice(0, state.attentionLimit).map(renderRow).join('')}</ul>`
+          : '<p class="attention-empty">Nothing needs attention in this view. Imported records and saved follow-ups are checked here.</p>'}
+        ${selected.length > state.attentionLimit ? `<div class="attention-more">${button('Show more priorities', 'attention-more')}</div>` : ''}`
+        : '<p class="attention-empty" role="status">Loading local work priorities…</p>'}</div></section>`;
+  }
+
+  function findRecords(query) {
+    loaded();
+    const searchable = value => String(value ?? '').normalize('NFKC').toLocaleLowerCase().replace(/[^\p{Letter}\p{Mark}\p{Number}]+/gu, ' ').trim();
+    const input = searchable(query);
+    if (input.length < 2) return [];
+    const file = state.mode === 'example' ? state.sample : state.data;
+    if (!file) return [];
+    if (searchCache?.file !== file) {
+      const index = file.records.map(record => {
+        const f = record.fields;
+        const lines = record.type === 'invoice' && f.invoiceItems ? core.invoiceDetails(record).rows : [];
+        const references = [record.label, f.invoiceId, f.orderId, f.sku, f.quoteId, f.receiptId, f.paymentId,
+          ...lines.flatMap(({ fields }) => [fields.orderId, fields.sku, fields.quoteId])].filter(Boolean);
+        const compact = value => searchable(value).replaceAll(' ', '');
+        const description = [core.types[record.type]?.name, f.supplier || f.customer, f.sku].filter(Boolean).join(' · ');
+        return { id: record.id, title: summary(record), details: description, direct: compact(record.label),
+          refs: [...new Set(references.map(compact))], text: searchable([description, f.title, ...references].filter(Boolean).join(' ')),
+          updated: record.updated || '' };
+      });
+      searchCache = { file, index };
+    }
+    const words = input.split(' '), compact = input.replaceAll(' ', '');
+    const matches = [];
+    for (const row of searchCache.index) {
+      const score = row.direct === compact ? 4 : row.refs.includes(compact) ? 3 : row.refs.some(ref => ref.startsWith(compact)) ? 2
+        : words.every(word => row.text.includes(word)) ? 1 : 0;
+      if (score) matches.push({ ...row, score });
+    }
+    return matches.sort((a, b) => b.score - a.score || b.updated.localeCompare(a.updated) || a.title.localeCompare(b.title)).slice(0, 8);
+  }
   function stage(input, forced) {
     const analysis = intake.inspect(input, forced);
     const selected = analysis.classification?.certainty !== 'Review classification' || Boolean(forced);
@@ -409,6 +508,42 @@
   }
 
   function focusDetail() { document.getElementById('business-record-detail')?.focus(); }
+  function focusCard(attribute, id, page) {
+    setTimeout(() => {
+      if (host.route() !== page) return;
+      const card = [...document.querySelectorAll(`[data-${attribute}]`)].find(node => node.getAttribute(`data-${attribute}`) === id);
+      card?.querySelector('summary')?.focus({ preventScroll: true });
+      card?.scrollIntoView({ block: 'start' });
+    }, 60);
+  }
+
+  function requireRecordVersion(file, id, revision) {
+    const record = byId(file, id);
+    if (record && (record.revision ?? 0) === Number(revision)) return;
+    const error = new Error('A newer version was saved while this form was open. Your draft is still here. Reload the saved record before applying your edits.');
+    error.name = 'StaleRecordError';
+    throw error;
+  }
+
+  async function reloadRecord() {
+    try { if (state.mode === 'work') state.data = await memory.load('work'); }
+    catch (error) { announce(error.message); return; }
+    state.error = '';
+    refresh();
+    focusDetail();
+  }
+
+  function applyStagedEdits(form, include = false) {
+    const { doc, row } = form.dataset;
+    const result = state.staged[doc].analysis;
+    const item = result.candidates[row];
+    const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key.split(':')[1], value]));
+    item.record = core.makeRecord(result.kind, fields, item.record.source);
+    item.missing = core.missing(result.kind, fields);
+    if (include) item.included = true;
+    state.openStage = `${doc}-${row}`;
+  }
+
   function click(element) {
     const action = element.dataset.business;
     if ((state.busy || state.commitmentBusy) && ['mode', 'confirm-import', 'clear-inbox', 'toggle-row'].includes(action)) return;
@@ -420,11 +555,27 @@
         Object.assign(state, { selected: '', editing: false, effect: null, openIssue: '', issueFilter: 'Open', error: '', notice: '', scenario: null,
           deskOrder: null, planOrder: null, planQuantity: null, planQuote: null, planAlternative: null, planDate: null, allocationInput: null, allocation: null,
           actionOrder: '', actionOwner: '', openAction: '', actionFilter: 'Active', handoverDraft: null, handoverOrder: '', handoverIssue: '',
-          handoverOpen: '', guideTopic: '', guideQuery: '', receiptDraft: null, receiptOrder: '', workPerson: state.mode === 'example' ? 'Mira Shah' : savedPerson(),
+          handoverOpen: '', guideTopic: '', guideQuery: '', receiptDraft: null, receiptOrder: '', receiptInvoice: '', workPerson: state.mode === 'example' ? 'Mira Shah' : savedPerson(),
           workFilter: 'My assignments', verificationId: state.mode === 'example' ? state.sample.records.find(item => item.label === 'IND-831')?.id : '',
           verificationPolicyOpen: false, commitmentSource: null, commitmentProposals: null,
-          commitmentDraft: null, commitmentOpen: '', supplierProfile: '' }); refresh(); break;
+          commitmentDraft: null, commitmentOpen: '', supplierProfile: '', attentionFilter: 'All', attentionLimit: 6 }); refresh(); break;
+      case 'attention-filter': {
+        const value = element.dataset.value;
+        state.attentionFilter = value; state.attentionLimit = 6; refresh();
+        [...document.querySelectorAll('[data-business="attention-filter"]')].find(button => button.dataset.value === value)?.focus({ preventScroll: true });
+        break;
+      }
+      case 'attention-more': {
+        const index = state.attentionLimit;
+        state.attentionLimit += 6; refresh();
+        document.querySelectorAll('.attention-row')[index]?.querySelector('button, a')?.focus();
+        break;
+      }
+      case 'open-commitment':
+        state.commitmentOpen = element.dataset.commitmentId; state.notice = ''; state.error = ''; host.navigate('commitments');
+        focusCard('commitment', state.commitmentOpen, 'commitments'); break;
       case 'record': state.selected = element.dataset.recordId; state.editing = false; state.notice = ''; host.navigate('records'); setTimeout(focusDetail, 80); break;
+      case 'reload-record': void reloadRecord(); break;
       case 'open-desk': state.deskOrder = element.dataset.recordId; host.navigate('desk'); break;
       case 'open-verification': state.verificationId = element.dataset.recordId; state.notice = ''; state.error = ''; host.navigate('verification'); break;
       case 'open-supplier': state.supplierProfile = element.dataset.supplier; state.notice = ''; state.error = ''; host.navigate('suppliers'); break;
@@ -443,23 +594,39 @@
         state.openIssue = element.dataset.issueId;
         state.issueFilter = element.dataset.reviewed === 'true' ? 'Reviewed' : 'Open';
         host.navigate('impact');
-        setTimeout(() => [...document.querySelectorAll('[data-issue]')].find(item => item.dataset.issue === state.openIssue)?.scrollIntoView({ block: 'center' }), 60);
+        focusCard('issue', state.openIssue, 'impact');
         break;
       }
       case 'open-action': {
         Object.assign(state, { openAction: element.dataset.issueId ?? '', actionOrder: element.dataset.recordId ?? '',
           actionFilter: element.dataset.issueId ? 'All' : 'Active', actionOwner: '', notice: '', error: '' });
         host.navigate('actions');
-        if (state.openAction) setTimeout(() => [...document.querySelectorAll('[data-action-row]')].find(item => item.dataset.actionRow === state.openAction)?.scrollIntoView({ block: 'start' }), 60);
+        if (state.openAction) focusCard('action-row', state.openAction, 'actions');
         break;
       }
       case 'action-filter': state.actionFilter = element.dataset.value; refresh(); break;
       case 'work-filter': state.workFilter = element.dataset.value; refresh(); break;
       case 'open-brief': state.handoverOpen = element.dataset.briefId; state.notice = ''; host.navigate('handover');
-        setTimeout(() => [...document.querySelectorAll('[data-handover]')].find(item => item.dataset.handover === state.handoverOpen)?.scrollIntoView({ block: 'start' }), 60); break;
+        focusCard('handover', state.handoverOpen, 'handover'); break;
       case 'receipt-form':
-        state.receiptOrder = element.dataset.orderId; refresh(); document.querySelector('.delivery-form input')?.focus(); break;
-      case 'receipt-cancel': state.receiptOrder = ''; state.receiptDraft = null; refresh(); break;
+        state.receiptOrder = element.dataset.orderId; state.receiptInvoice = ''; refresh(); document.querySelector('.delivery-form input')?.focus(); break;
+      case 'receipt-from-invoice': {
+        const { orderId, invoiceId } = element.dataset;
+        const invoice = byId(file, invoiceId);
+        if (invoice?.type !== 'invoice' || byId(file, orderId)?.type !== 'order') break;
+        Object.assign(state, { deskOrder: orderId, receiptOrder: orderId, receiptInvoice: invoiceId, notice: '', error: '',
+          receiptDraft: { order: orderId, supplier: invoice.fields.supplier } });
+        host.navigate('desk');
+        setTimeout(() => { if (host.route() === 'desk') document.querySelector('.delivery-form input')?.focus(); }, 60);
+        break;
+      }
+      case 'receipt-cancel': {
+        const invoiceId = state.receiptInvoice;
+        Object.assign(state, { receiptOrder: '', receiptDraft: null, receiptInvoice: '' });
+        if (invoiceId) { state.verificationId = invoiceId; host.navigate('verification'); }
+        else refresh();
+        break;
+      }
       case 'open-handover': {
         const issue = element.dataset.issueId ?? '';
         const issueIds = [...new Set([...(state.handoverDraft?.issueIds ?? []), issue].filter(Boolean))];
@@ -533,6 +700,13 @@
         item.included = !item.included; state.openStage = `${doc}-${row}`; refresh(); break;
       }
       case 'confirm-import': {
+        const drafts = [...document.querySelectorAll('form[data-business-form="stage-edit"][data-dirty]')];
+        if (drafts.length) {
+          drafts.forEach(form => applyStagedEdits(form));
+          state.error = ''; state.notice = 'Your edits are now in the preview. Check the updated fields before saving.';
+          refresh(); announce(state.notice); document.querySelector('[data-business="confirm-import"]')?.focus({ preventScroll: true });
+          break;
+        }
         const rows = state.staged.flatMap(doc => doc.analysis?.candidates ?? []).filter(item => item.included && !item.missing.length).map(item => item.record);
         if (!rows.length) return;
         const duplicateRows = new Map();
@@ -544,7 +718,20 @@
           duplicateRows.set(row.id, row);
         }
         const reviewed = state.staged.filter(doc => doc.automationId && doc.analysis.candidates?.some(item => item.included && !item.missing.length)).map(doc => doc.automationId);
-        commit(current => globalThis.RelayAutomation.resolve(memory.save(current, [...duplicateRows.values()]), reviewed, 'Saved'), (before, after) => {
+        const snapshot = state.importSnapshot;
+        commit(current => {
+          const existing = recordIdentities(current);
+          for (const record of duplicateRows.values()) {
+            const key = record.identity ?? record.id;
+            const earlier = snapshot?.get(key), latest = existing.get(key);
+            if (latest?.id !== earlier?.id || latest?.revision !== earlier?.revision) {
+              const error = new Error(`The saved version of ${record.label} changed. Review the updated import preview before saving.`);
+              error.name = 'StaleImportError';
+              throw error;
+            }
+          }
+          return globalThis.RelayAutomation.resolve(memory.save(current, [...duplicateRows.values()]), reviewed, 'Saved');
+        }, (before, after) => {
           state.effect = memory.effect(before, after, rows.map(record => record.id));
           state.notice = before.version === after.version ? 'These records were already saved. No revisions were added.' : `${duplicateRows.size} reviewed record(s) processed.`;
           for (const doc of state.staged) if (doc.analysis?.candidates) doc.analysis.candidates = doc.analysis.candidates.filter(item => !item.included || item.missing.length);
@@ -573,7 +760,10 @@
       refresh(); return true;
     }
     if (target.id === 'new-record-type') { state.newType = target.value; refresh(); return true; }
-    if (target.id === 'desk-order') { state.deskOrder = target.value; refresh(); return true; }
+    if (target.id === 'desk-order') {
+      Object.assign(state, { deskOrder: target.value, receiptOrder: '', receiptDraft: null, receiptInvoice: '' });
+      refresh(); return true;
+    }
     if (target.id === 'verification-invoice') { state.verificationId = target.value; state.notice = ''; state.error = ''; refresh(); return true; }
     if (target.id === 'supplier-profile') { state.supplierProfile = target.value; refresh(); return true; }
     if (target.id === 'action-owner') { state.actionOwner = target.value; refresh(); return true; }
@@ -672,6 +862,7 @@
         refresh(); break;
       case 'record-delivery': {
         const { orderId, revision } = form.dataset;
+        const invoiceId = state.receiptInvoice;
         state.receiptDraft = { ...values, order: orderId };
         commit(current => {
           const order = byId(current, orderId);
@@ -679,7 +870,10 @@
           const receipt = core.makeRecord('receipt', { ...values, orderId: order.fields.orderId, sku: order.fields.sku }, 'Order desk');
           if (current.records.some(record => (record.identity ?? record.id) === receipt.identity)) throw new Error('This receipt reference is already saved for the supplier and item. Open the saved receipt to review or correct it.');
           return memory.save(current, [receipt]);
-        }, () => { state.receiptDraft = null; state.receiptOrder = ''; state.notice = 'Goods receipt saved. Invoice and order checks updated.'; });
+        }, () => {
+          Object.assign(state, { receiptDraft: null, receiptOrder: '', receiptInvoice: '', notice: 'Goods receipt saved. Invoice and order checks updated.' });
+          if (invoiceId && host.route() === 'desk') { state.verificationId = invoiceId; host.navigate('verification'); }
+        });
         break;
       }
       case 'paste': if (String(values.text).trim()) state.staged.push(stage({ name: 'Pasted text', text: values.text })); refresh(); break;
@@ -708,31 +902,28 @@
         });
         break;
       case 'stage-edit': {
-        const { doc, row } = form.dataset;
-        const result = state.staged[doc].analysis;
-        const item = result.candidates[row];
-        const fields = Object.fromEntries(Object.entries(values).map(([key, value]) => [key.split(':')[1], value]));
-        item.record = core.makeRecord(result.kind, fields, item.record.source);
-        item.missing = core.missing(result.kind, fields); item.included = true;
-        state.openStage = `${doc}-${row}`; refresh(); break;
+        applyStagedEdits(form, true); refresh(); break;
       }
       case 'record-search': state.query = values.query; state.typeFilter = values.type; refresh(); break;
       case 'record-edit': {
-        const existing = byId(file, state.selected);
-        const kind = existing?.type ?? state.newType ?? 'order';
+        const { recordId, recordRevision, recordKind } = form.dataset;
+        const existing = byId(file, recordId);
+        const kind = existing?.type ?? recordKind;
         const record = core.makeRecord(kind, values, existing?.source || 'Manual entry');
-        if (existing) record.id = existing.id;
+        if (recordId) record.id = recordId;
         commit(current => {
-          if (existing && byId(current, existing.id)?.revision !== existing.revision) throw new Error('This record changed in another tab. Reopen it before saving.');
+          if (recordId) requireRecordVersion(current, recordId, recordRevision);
+          else if (current.records.some(item => (item.identity ?? item.id) === record.identity)) {
+            throw new Error('This reference is already saved. Edit that record to save a revision.');
+          }
           return memory.save(current, [record], { replace: true });
         }, (before, after) => { state.effect = memory.effect(before, after, [record.id]); state.notice = before.version === after.version ? 'The record was unchanged.' : 'Record saved. Related checks updated.'; state.selected = record.id; state.editing = false; });
         break;
       }
       case 'approve-spec': {
-        const id = state.selected;
-        const expected = byId(file, id)?.revision;
+        const { recordId: id, recordRevision } = form.dataset;
         commit(current => {
-          if (byId(current, id)?.revision !== expected) throw new Error('The specification changed. Review the latest revision before approving.');
+          requireRecordVersion(current, id, recordRevision);
           return memory.approve(current, id, values.author.trim(), values.note.trim());
         }, (before, after) => { state.effect = memory.effect(before, after, [id]); state.notice = 'Specification approved. Related checks recalculated.'; });
         break;
@@ -788,5 +979,6 @@
     }
   }
 
-  globalThis.RelayBusiness = Object.freeze({ views, render, click, onChange, submit, files, fromTool, reviewAutomation, connect: adapter => { host = adapter; } });
+  globalThis.RelayBusiness = Object.freeze({ views, render, renderOverview, findRecords, click, onChange, submit, files, fromTool, reviewAutomation,
+    connect: adapter => { host = adapter; } });
 })();

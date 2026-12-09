@@ -78,10 +78,54 @@
     $$('[data-icon]').forEach(element => { if (!element.firstElementChild) element.innerHTML = icon(element.dataset.icon); });
   }
 
+  const navigation = [
+    { name: '', pages: [
+      ['overview', 'Overview', 'grid', 'See what needs attention and start work.'],
+      ['my-work', 'My work', 'check', 'See assigned actions, deadlines, and incoming handovers.']
+    ] },
+    { name: 'Operations', pages: [
+      ['desk', 'Order desk', 'orders', 'Record deliveries and compare ordered, received and billed quantities.'],
+      ['verification', 'Invoice verification', 'check', 'Review approved price, goods receipt, and payment before approving.'],
+      ['suppliers', 'Supplier evidence', 'quotes', 'Review promised delivery dates, rejected goods and invoice findings.'],
+      ['planning', 'Scenario planning', 'quotes', 'Compare costs, split orders and test supplier disruptions.']
+    ] },
+    { name: 'Follow-up', pages: [
+      ['impact', 'Business impact', 'alert', 'Investigate findings and their supporting evidence.'],
+      ['actions', 'Action queue', 'history', 'Assign findings, follow-up owners, and deadlines.'],
+      ['commitments', 'Commitments', 'history', 'Track supplier and customer promises.'],
+      ['handover', 'Shift handover', 'history', 'Pass open work to the incoming shift.'],
+      ['guides', 'Problem guides', 'file', 'Find team procedures and escalation steps.']
+    ] },
+    { name: 'Workspace', pages: [
+      ['intake', 'Universal import', 'upload', 'Import documents, images, files or pasted text.'],
+      ['records', 'Business records', 'invoice', 'Find saved orders, quotes, invoices, and payment records.'],
+      ['automation', 'Automation', 'history', 'Watch a folder and review incoming files.'],
+      ['case', 'Case workspace', 'file', 'Manage a case and its saved checks.']
+    ] }
+  ];
+  let navRoute;
   function renderNav(id) {
+    if (navRoute === id) return;
+    navRoute = id;
+    const menu = $('#navigation');
+    const showTools = menu.querySelector('.nav-tools')?.open || Boolean(byId(id));
+    const offset = menu.scrollTop;
     const navLink = (key, label, kind) => `<a href="#${key}" class="nav-link${id === key ? ' is-active' : ''}" ${id === key ? 'aria-current="page"' : ''}>${icon(kind)}<span>${label}</span></a>`;
-    $('#navigation').innerHTML = `${navLink('overview', 'Overview', 'grid')}${navLink('my-work', 'My work', 'check')}${navLink('desk', 'Order desk', 'orders')}${navLink('verification', 'Invoice verification', 'check')}${navLink('commitments', 'Commitments', 'history')}${navLink('suppliers', 'Supplier evidence', 'quotes')}${navLink('automation', 'Automation', 'history')}${navLink('impact', 'Business impact', 'alert')}${navLink('actions', 'Action queue', 'history')}${navLink('handover', 'Shift handover', 'history')}${navLink('guides', 'Problem guides', 'file')}${navLink('intake', 'Universal import', 'upload')}${navLink('records', 'Business records', 'invoice')}${navLink('planning', 'Scenario planning', 'quotes')}${navLink(id === 'sample-case' ? id : 'case', 'Case workspace', 'file')}${['Finance', 'Operations'].map(group => `
-      <div class="nav-group"><p>${group === 'Finance' ? 'Finance &amp; procurement' : 'Operations &amp; quality'}</p>${tools.filter(tool => tool.group === group).map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</div>`).join('')}`;
+    menu.innerHTML = `${navigation.map(({ name, pages }) => `
+      <div class="nav-group">${name ? `<p>${name}</p>` : ''}${pages.map(([key, label, kind]) => navLink(key === 'case' && id === 'sample-case' ? id : key, label, kind)).join('')}</div>`).join('')}
+      <details class="nav-tools" ${showTools ? 'open' : ''}><summary>${icon('grid')}<span>Analysis tools</span></summary>
+      ${tools.map(tool => navLink(tool.id, tool.title, tool.id)).join('')}</details>`;
+    menu.scrollTop = offset;
+    showCurrentNavLink();
+  }
+
+  function showCurrentNavLink() {
+    const menu = $('#navigation');
+    const active = menu.querySelector('[aria-current="page"]');
+    if (!active || !menu.clientHeight) return;
+    const frame = menu.getBoundingClientRect(), link = active.getBoundingClientRect();
+    if (link.bottom > frame.bottom) menu.scrollTop += link.bottom - frame.bottom;
+    else if (link.top < frame.top) menu.scrollTop += link.top - frame.top;
   }
 
   function overview() {
@@ -96,6 +140,7 @@
     const stats = [[saved, 'Checks saved', 'file', 'blue'], [reviews, 'Awaiting review', 'alert', 'amber'], [completed, 'Reviews completed', 'check', 'green']];
     return `
       <section class="overview-header"><div><h1>Operations overview</h1><p>Purchasing, invoice review, and quality checks</p></div><div class="page-actions"><a class="button button-outline" href="#sample-case">Open sample case</a><a class="button button-outline" href="#automation">Automation workspace</a><a class="button button-dark" href="#intake">${icon('upload')} Import business data</a></div></section>
+      ${business.renderOverview()}
       <section class="stats" aria-label="Working case metrics">${renderStats(stats)}</section>
       <div class="dashboard-grid">
         <section class="panel" aria-labelledby="working-title"><div class="panel-heading"><h2 id="working-title">Working case</h2>${badge(saved ? 'In progress' : 'New')}</div><div class="working-content">
@@ -226,6 +271,8 @@
 
   function render() {
     const id = route();
+    const changedPage = navRoute !== id;
+    const focused = root.contains(document.activeElement) ? document.activeElement.id : '';
     const tool = byId(id);
     const isCase = id === 'case' || id === 'sample-case';
     renderNav(id);
@@ -234,8 +281,26 @@
     if (state.completed && id === 'overview') {
       root.insertAdjacentHTML('afterbegin', `<div class="complete-banner" role="status">${icon('check')}<span>Sample walkthrough complete.</span><a class="button button-outline button-small" href="#sample-case">View sample case</a><button class="text-button" data-action="dismiss">Dismiss</button></div>`);
     }
-    closeMenu();
+    if (changedPage) closeMenu();
+    if (!changedPage && focused) document.getElementById(focused)?.focus({ preventScroll: true });
+    updateTables();
     fillIcons();
+  }
+
+  function updateTables() {
+    for (const region of $$('.table-wrap', root)) {
+      const overflow = region.scrollWidth > region.clientWidth + 1;
+      if (overflow) {
+        const title = region.closest('section')?.querySelector('h2, h3')?.textContent?.trim();
+        region.tabIndex = 0;
+        region.setAttribute('role', 'region');
+        region.setAttribute('aria-label', title ? `${title} table, scroll horizontally` : 'Scrollable results table');
+      } else {
+        region.removeAttribute('tabindex');
+        region.removeAttribute('role');
+        region.removeAttribute('aria-label');
+      }
+    }
   }
 
   function updateResult(id, focus = true) {
@@ -515,32 +580,65 @@
     announce(linked.label);
   }
 
-  function closeMenu() {
-    document.body.classList.remove('menu-open');
-    $('#menu-toggle').setAttribute('aria-expanded', 'false');
-    $('#menu-toggle').setAttribute('aria-label', 'Open menu');
+  const narrowLayout = window.matchMedia('(max-width: 735px)');
+
+  function openMenu() {
+    if (!narrowLayout.matches) return;
+    const sidebar = $('#sidebar');
+    document.body.classList.add('menu-open');
+    $('#workspace').inert = true;
+    $('.skip').inert = true;
+    $('#drawer-backdrop').hidden = false;
+    sidebar.setAttribute('role', 'dialog');
+    sidebar.setAttribute('aria-modal', 'true');
+    $('#menu-toggle').setAttribute('aria-expanded', 'true');
+    $('#drawer-close').focus();
+    showCurrentNavLink();
   }
 
+  function closeMenu(returnFocus = false) {
+    const opened = document.body.classList.contains('menu-open');
+    if (!opened) return false;
+    document.body.classList.remove('menu-open');
+    $('#workspace').inert = false;
+    $('.skip').inert = false;
+    $('#drawer-backdrop').hidden = true;
+    $('#sidebar').removeAttribute('role');
+    $('#sidebar').removeAttribute('aria-modal');
+    $('#menu-toggle').setAttribute('aria-expanded', 'false');
+    if (returnFocus && narrowLayout.matches) $('#menu-toggle').focus();
+    return true;
+  }
+
+  narrowLayout.addEventListener('change', event => { if (!event.matches && closeMenu()) root.focus({ preventScroll: true }); });
+  window.addEventListener('resize', updateTables);
   const finder = $('#tool-finder');
   const finderQuery = $('#finder-query');
-  const employeeTools = [
-    { id: 'suppliers', icon: 'quotes', title: 'Supplier evidence', desc: 'Review written delivery dates, first acceptance, rejected goods, and invoice findings.', group: 'Purchasing' },
-    { id: 'commitments', icon: 'history', title: 'Commitments', desc: 'Review supplier and customer promises against business records.', group: 'Operations' },
-    { id: 'verification', icon: 'check', title: 'Invoice verification', desc: 'Review order, approved price, goods receipt, and payment evidence before approving.', group: 'Finance' },
-    { id: 'my-work', icon: 'check', title: 'My work', desc: 'See assigned actions, deadlines, and incoming handovers.', group: 'Operations' },
-    { id: 'desk', icon: 'orders', title: 'Order desk', desc: 'Record goods receipts and compare accepted and invoiced quantities.', group: 'Purchasing' },
-    { id: 'handover', icon: 'history', title: 'Shift handover', desc: 'Pass open work and next steps to the incoming shift.', group: 'Operations' },
-    { id: 'guides', icon: 'file', title: 'Problem guides', desc: 'Find team procedures and escalation steps.', group: 'Operations' }
-  ];
+  const workspacePages = navigation.flatMap(({ name, pages }) => pages.map(([id, title, glyph, desc]) =>
+    ({ id, title, icon: glyph, desc, group: name })));
   let finderOrigin;
   function renderFinder() {
     const words = finderQuery.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const matches = [...tools, ...employeeTools].filter(tool => words.every(word => `${tool.title} ${tool.desc} ${tool.group}`.toLowerCase().includes(word)));
-    $('#finder-results').innerHTML = matches.length ? matches.map(tool => `<a class="finder-result" href="#${tool.id}" data-finder-tool="${tool.id}"><span class="tile blue">${icon(tool.icon ?? tool.id)}</span><span><strong>${tool.title}</strong><small>${tool.desc}</small></span>${icon('chevron')}</a>`).join('') : '<p class="finder-empty">No tools match this search.</p>';
+    const matches = [...workspacePages, ...tools].filter(tool => words.every(word => `${tool.title} ${tool.desc} ${tool.group}`.toLowerCase().includes(word)));
+    const records = words.length ? business.findRecords(finderQuery.value) : [];
+    const line = (title, detail, glyph) => `<span class="tile blue">${icon(glyph)}</span><span><strong>${escape(title)}</strong><small>${escape(detail)}</small></span>${icon('chevron')}`;
+    const pages = matches.map(tool => `<a class="finder-result" href="#${tool.id}" data-finder-tool="${tool.id}">${line(tool.title, tool.desc, tool.icon ?? tool.id)}</a>`).join('');
+    const entries = records.map(record => `<a class="finder-result" href="#records" data-finder-record="${escape(record.id)}">${line(record.title, record.details, 'file')}</a>`).join('');
+    const target = $('#finder-results');
+    const active = document.activeElement?.dataset;
+    target.innerHTML = `${entries ? `<div class="finder-group"><h3>Business records</h3>${entries}</div>` : ''}
+      ${pages ? `<div class="finder-group"><h3>Pages and tools</h3>${pages}</div>` : ''}
+      ${!pages && !entries ? '<p class="finder-empty">No matching pages or saved records.</p>' : ''}`;
+    if (active?.finderTool || active?.finderRecord) {
+      const match = $$('.finder-result', target).find(item => active.finderTool ? item.dataset.finderTool === active.finderTool
+        : item.dataset.finderRecord === active.finderRecord);
+      (match ?? finderQuery).focus({ preventScroll: true });
+    }
   }
 
   function openFinder() {
     if (finder.open) return;
+    closeMenu(true);
     finderOrigin = document.activeElement;
     finderQuery.value = '';
     renderFinder();
@@ -624,31 +722,30 @@
     const platformAction = event.target.closest('[data-business]');
     if (platformAction) { event.preventDefault(); business.click(platformAction); return; }
     if (event.target.closest('.skip')) { event.preventDefault(); root.focus(); return; }
-    if (event.target.closest('#menu-toggle')) {
-      if (document.body.classList.contains('menu-open')) closeMenu();
-      else {
-        document.body.classList.add('menu-open');
-        $('#menu-toggle').setAttribute('aria-expanded', 'true');
-        $('#menu-toggle').setAttribute('aria-label', 'Close menu');
-      }
-      return;
-    }
+    if (event.target.closest('#menu-toggle')) { openMenu(); return; }
+    if (event.target.closest('#drawer-close, #drawer-backdrop')) { closeMenu(true); return; }
     if (event.target.closest('#find-tool')) { openFinder(); return; }
     if (event.target.closest('#close-finder')) { finder.close(); return; }
-    const finderTool = event.target.closest('[data-finder-tool]');
+    const finderTool = event.target.closest('[data-finder-tool], [data-finder-record]');
     if (finderTool) {
       event.preventDefault();
+      finderOrigin = null;
       finder.close();
       endGuide();
-      navigate(finderTool.dataset.finderTool);
+      if (finderTool.dataset.finderRecord) business.click({ dataset: { business: 'record', recordId: finderTool.dataset.finderRecord } });
+      else {
+        if (route() === finderTool.dataset.finderTool) root.focus({ preventScroll: true });
+        navigate(finderTool.dataset.finderTool);
+      }
       return;
     }
     const queueItem = event.target.closest('[data-queue-item]');
     if (queueItem) { event.preventDefault(); jumpToReview(queueItem.dataset.queueItem); return; }
-    if (event.target.closest('.nav-link, .brand, .tool-card')) {
+    const pageLink = event.target.closest('.nav-link, .brand, .tool-card');
+    if (pageLink) {
       endGuide();
       state.completed = false;
-      closeMenu();
+      if (closeMenu() && pageLink.hash === location.hash) root.focus({ preventScroll: true });
     }
     const filter = event.target.closest('[data-filter]');
     if (filter) {
@@ -701,6 +798,9 @@
 
   document.addEventListener('input', event => {
     if (event.target === finderQuery) { renderFinder(); return; }
+    if (event.target.matches('input:not([type="file"]):not([type="hidden"]), select, textarea')) {
+      event.target.closest('form.business-form')?.setAttribute('data-dirty', '');
+    }
     const field = event.target.dataset.field;
     const id = route();
     if (field === undefined || !byId(id)) return;
@@ -723,7 +823,8 @@
     if (event.target.dataset.businessForm) { event.preventDefault(); business.submit(event.target, event.submitter); return; }
     if (event.target.id === 'finder-form') {
       event.preventDefault();
-      $('[data-finder-tool]', finder)?.click();
+      const current = finder.contains(document.activeElement) && document.activeElement.closest('.finder-result');
+      (current || $('.finder-result', finder))?.click();
       return;
     }
     if (event.target.id === 'order-handoff') {
@@ -757,7 +858,7 @@
   document.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); openFinder(); return; }
     if (finder.open && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
-      const links = $$('[data-finder-tool]', finder);
+      const links = $$('.finder-result', finder);
       if (!links.length) return;
       event.preventDefault();
       const index = links.indexOf(document.activeElement);
@@ -765,7 +866,17 @@
       (links[next] ?? finderQuery).focus();
       return;
     }
-    if (event.key === 'Escape' && document.body.classList.contains('menu-open') && !finder.open) { closeMenu(); $('#menu-toggle').focus(); }
+    if (document.body.classList.contains('menu-open') && !finder.open) {
+      if (event.key === 'Escape') { event.preventDefault(); closeMenu(true); }
+      if (event.key === 'Tab') {
+        const links = $$('a[href], summary, button', $('#sidebar')).filter(element => element.getClientRects().length);
+        const edge = event.shiftKey ? links[0] : links.at(-1);
+        if (document.activeElement === edge) {
+          event.preventDefault();
+          (event.shiftKey ? links.at(-1) : links[0])?.focus();
+        }
+      }
+    }
   });
   window.addEventListener('hashchange', () => {
     if (state.guide >= 0 && route() !== guide[state.guide]?.id) endGuide();
@@ -777,7 +888,8 @@
   });
   document.addEventListener('dragover', event => { if (event.target.closest('#intake-drop') && event.dataTransfer?.types.includes('Files')) event.preventDefault(); });
   document.addEventListener('drop', event => { if (event.target.closest('#intake-drop') && event.dataTransfer?.files.length) { event.preventDefault(); void business.files(Array.from(event.dataTransfer.files)); } });
-  business.connect({ route, navigate, refresh: render, announce, read: extractDocument, export: exportCsv, legacy: openLegacy });
+  business.connect({ route, navigate, refresh: render, announce, read: extractDocument, export: exportCsv, legacy: openLegacy,
+    searchUpdated: () => { if (finder.open && finderQuery.value.trim()) renderFinder(); } });
   void automation.connect({ route, refresh: render, announce, read: extractDocument, review: business.reviewAutomation });
   render();
 })();

@@ -109,6 +109,23 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
 
     await page.goto(`${url}#verification`);
     await page.getByRole('button', { name: 'Try a linked example' }).click();
+    await page.goto(`${url}#overview`);
+    const priorities = page.getByRole('region', { name: 'Needs attention' });
+    const first = priorities.locator('.attention-row').first();
+    await first.getByText('Payment review', { exact: true }).waitFor();
+    assert((await first.innerText()).includes('PC-994'));
+    await priorities.getByRole('button', { name: /^Intake/ }).click();
+    await priorities.getByText(/Nothing needs attention/).waitFor();
+    assert.equal(await priorities.getByRole('button', { name: /^Intake/ }).getAttribute('aria-pressed'), 'true');
+    await priorities.getByRole('button', { name: /^All/ }).click();
+    await page.screenshot({ path: join(__dirname, 'overview-priorities.png'), fullPage: true });
+    await page.keyboard.press('Control+k');
+    const finder = page.getByRole('dialog', { name: 'Search workspace' });
+    await finder.getByRole('searchbox').fill('rng18');
+    await finder.getByRole('link', { name: /LAT-104/ }).click();
+    await page.getByRole('heading', { name: 'Invoice · LAT-104' }).waitFor();
+
+    await page.goto(`${url}#verification`);
     await page.getByText('Billed units exceed recorded acceptance', { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Approve verified invoice' }).count(), 0);
     await page.getByLabel('Invoice reviewer').fill('Sample reviewer');
@@ -117,6 +134,10 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByText(/Held by Sample reviewer/).waitFor();
     await page.getByRole('button', { name: 'Add sample follow-up receipt' }).click();
     await page.getByText('The evidence now satisfies the checks. Review the correction before approving.').waitFor();
+    await page.goto(`${url}#overview`);
+    const clearedHold = priorities.locator('.attention-row').filter({ hasText: 'Available for approval' });
+    await clearedHold.getByText('IND-831', { exact: true }).waitFor();
+    await clearedHold.getByRole('button', { name: 'Verify invoice' }).click();
     await page.getByLabel('What if the customer changes the quantity?').fill('5');
     await page.getByRole('button', { name: 'Test quantity change' }).click();
     await page.getByText('Hypothetical · 10 → 5 units · Verified → Contradictory', { exact: true }).waitFor();
@@ -134,6 +155,20 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByText('First acceptance late', { exact: true }).waitFor();
     await page.getByText('Past due · acceptance unrecorded', { exact: true }).waitFor();
     await page.screenshot({ path: join(__dirname, 'supplier-evidence.png'), fullPage: true });
+    await page.goto(`${url}#verification`);
+    await page.getByRole('button', { name: 'Record delivery for RNG-18' }).click();
+    assert.equal(await page.getByLabel('Delivery supplier').inputValue(), 'Lattice Components');
+    await page.getByLabel('Delivery reference').fill('GR-401');
+    await page.getByLabel('Accepted units').fill('5');
+    await page.getByRole('button', { name: 'Save goods receipt' }).click();
+    await page.getByRole('heading', { name: 'Invoice verification', exact: true }).waitFor();
+    await page.getByText('Line 2 · RNG-18 · Goods acceptance', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Approve verified invoice' }).waitFor();
+    await page.setViewportSize({ width: 320, height: 850 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const table = page.getByRole('region', { name: 'Approval checkpoint table, scroll horizontally' });
+    assert.equal(await table.getAttribute('tabindex'), '0');
+    await page.setViewportSize({ width: 1440, height: 950 });
     await page.goto(`${url}#my-work`);
     await page.getByRole('heading', { name: 'Assigned to Mira Shah' }).waitFor();
     await page.getByRole('button', { name: 'Open handover', exact: true }).click();
@@ -165,6 +200,32 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByLabel('Invoice to verify').selectOption({ label: 'FX-239 · Cairn Engineering' });
     await page.getByText('Line 2 · CV-10 · Customer order', { exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: 'Approve verified invoice' }).count(), 0);
+    await page.keyboard.press('Control+k');
+    await finder.getByRole('searchbox').fill('fx239');
+    await finder.getByRole('link', { name: /FX-239/ }).click();
+    const invoiceDetail = page.locator('#business-record-detail');
+    await invoiceDetail.getByRole('button', { name: 'Edit record' }).click();
+    await invoiceDetail.getByLabel('Invoice total', { exact: true }).fill('63.50');
+    await invoiceDetail.getByRole('heading', { name: 'Invoice · FX-239' }).click();
+
+    const colleague = await context.newPage();
+    try {
+      await colleague.goto(`${url}#records`);
+      await colleague.getByRole('link', { name: 'FX-239', exact: true }).click();
+      await colleague.getByRole('button', { name: 'Edit record' }).click();
+      await colleague.getByLabel('Invoice total', { exact: true }).fill('64.50');
+      await colleague.getByRole('button', { name: 'Save and check impact' }).click();
+      await colleague.getByText(/Record saved. Related checks updated/).first().waitFor();
+      await page.bringToFront();
+      assert.equal(await invoiceDetail.getByLabel('Invoice total', { exact: true }).inputValue(), '63.50');
+      await invoiceDetail.getByRole('button', { name: 'Save and check impact' }).click();
+      await page.getByRole('alert').filter({ hasText: /Your draft is still here/ }).waitFor();
+      assert.equal(await invoiceDetail.getByLabel('Invoice total', { exact: true }).inputValue(), '63.50');
+      await page.getByRole('button', { name: 'Reload saved record' }).click();
+      await page.waitForFunction(() => document.querySelector('#biz-total')?.value === '64.50');
+    } finally {
+      await colleague.close();
+    }
 
     await page.goto(`${url}#intake`);
     await page.getByLabel('Paste text').fill('Bill issued to Assembly Desk\nInvoice no: BL-792\nVendor: Dune Fasteners\nTaxable amount: 678.99\nTax: 81.48\nAmount due: 760.47');
@@ -282,10 +343,22 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     await page.getByText('Amounts reconcile', { exact: true }).waitFor();
     assert.equal(await page.getByText('Invoice date is missing', { exact: true }).count(), 0);
     await page.goto(`${url}#intake`);
+    await page.getByLabel('Paste text').fill('Invoice no: BX-614\nSupplier: Box River\nInvoice date: 4 Dec 2026\nSubtotal: 200.00\nTax: 36.00\nTotal: 236.00');
+    await page.getByRole('button', { name: 'Analyse text' }).click();
+    await page.locator('.stage-row summary').filter({ hasText: 'BX-614' }).click();
+    await page.getByText('Equivalent formats', { exact: true }).waitFor();
+    await page.getByText('Equivalent values (4)', { exact: true }).click();
+    await page.getByText('Invoice total · 236 → 236.00', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Clear inbox' }).click();
     await page.getByLabel('Paste text').fill('Invoice no: BX-614\nSupplier: Box River\nInvoice date: 2026-12-04\nSubtotal: 200\nTax: 40\nTotal: 240');
     await page.getByRole('button', { name: 'Analyse text' }).click();
     await page.locator('.stage-row summary').filter({ hasText: 'BX-614' }).click();
     await page.getByText('Invoice total · 236 → 240', { exact: true }).waitFor();
+    await page.locator('.stage-row').getByLabel('Invoice total', { exact: true }).fill('241');
+    await page.getByRole('button', { name: 'Save 1 reviewed record' }).click();
+    await page.getByText('Invoice total · 236 → 241', { exact: true }).waitFor();
+    const savedTotal = await page.evaluate(async () => (await globalThis.RelayMemory.load('work')).records.find(row => row.label === 'BX-614').fields.total);
+    assert.equal(savedTotal, '236');
     await page.getByRole('button', { name: 'Clear inbox' }).click();
     console.log('Passed changed-record impact and two-way connection to the existing invoice tool.');
 
@@ -312,7 +385,7 @@ async function stop(process) { if (process.exitCode === null) { const exit = onc
     assert.equal(migration.saved, migration.expected);
     assert(migration.archived);
     assert.deepEqual(unexpected, []);
-    console.log('Passed offline photo classification, supplier allocation, linked shift handovers with receipt and status changes, team guides, CSV export, persistence, and mobile viewport.');
+    console.log('Passed offline record search, priorities, receipt correction, cross-tab draft protection, import differences, OCR, persistence, and mobile viewport.');
   } catch (error) {
     if (page) {
       console.error((await page.locator('main').innerText().catch(() => '')).slice(0, 3000));

@@ -8,6 +8,8 @@ Relay is an offline Windows workspace for order extraction, supplier quote compa
 2. In Chrome, open **Automation** and choose a local intake folder. Relay checks it about every 30 seconds while the tab is open.
 3. Enable automatic saving if you want Relay to save clear new routine records. Financial records, specifications, revisions, and uncertain imports stay in review. Proposed supplier plans require sign-off.
 
+Start in **Overview → Needs attention** for payment risks, missing receipt evidence, recent invoice holds and approvals that need another look, delivery dates, and team follow-ups. Use **Search workspace** or **Ctrl+K** to jump to a page or find a saved invoice, order, supplier, or SKU.
+
 Choose **Order desk → Try a linked example** to review invoice balances, missing evidence, and open findings. Select **PO-6031**, then **Plan suppliers → Find allocation** to see how Relay compares one supplier with a split across several. The estimate includes quoted stock, minimum lots, validity dates, lead times, approved specifications, and freight.
 
 The **Action queue** collects findings automatically. Assign an owner and deadline, record progress, and export the filtered queue. If the evidence changes after an action is closed, the action returns to the active queue with its history. Record decisions on the linked finding.
@@ -25,6 +27,8 @@ The Windows app, PDF and photo recognition, and saved workspace all run locally.
 3. Enter five units in the quantity simulator. Review the hypothetical effects on receiving, billing and order value. Saved records are unaffected by a simulation.
 
 In working records, use **Order desk → Record delivery** or import a goods receipt through **Universal import**. Review and approve the current price from its quotation record. **Invoice verification** also supports an optional company amount threshold and a separate sign-off. Reviewer names and the decision history live in the local workspace.
+
+If **Invoice verification** identifies a missing receipt for a matched order line, choose **Record delivery for** that item. Relay brings the order and supplier into the entry form and returns to the invoice after the receipt is saved. Import previews put changed amounts, quantities, and terms first and list equivalent text, date, and unit formats separately.
 
 For invoices with multiple items, import CSV or XLSX with these headings. Repeat the supplier and invoice number on each row. State the original document subtotal, tax, and total once per invoice or repeat the same values. Line subtotals include any separately stated line freight and exclude tax.
 

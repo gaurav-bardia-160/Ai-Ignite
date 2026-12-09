@@ -1,5 +1,12 @@
 # Relay development continuation
 
+## Implemented in 11.0
+
+- Overview ranks payment discrepancies, overdue work, missing receipt evidence, and delivery commitments with links to the records or action. It also rechecks the most recent 30 reviewed invoices for changed evidence and approvals that are ready to revisit. These priorities use evidence and date rules.
+- Search covers workspace pages and local records, including order and SKU references inside multi-line invoices. The mobile drawer supports keyboard focus, Escape, and backdrop dismissal. Wide result tables can be scrolled with the keyboard.
+- Missing receipt checks provide a shortcut to the matching receiving form and return to the invoice after saving. Form updates protect open drafts and require a fresh review when a later record revision would otherwise be overwritten.
+- Import previews compare equivalent money, date and unit formats separately from operational changes. Invoice revisions identify added, removed, or modified lines. Edits are shown in the preview before they are saved.
+
 ## Implemented in 10.0
 
 - Invoice line imports preserve one payable document with separate item checks. Each item reconciles against the matching order line, approved quotation and goods acceptance, while printed totals and bank payments stay at document level. The model accepts up to 100 lines per invoice. Structured imports use explicit line numbers, supplier and invoice references. Scanned and free-form line breakdowns require manual review and entry.

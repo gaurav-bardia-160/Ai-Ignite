@@ -107,6 +107,10 @@
 .shift-scope + .review-record { margin-top: .65rem; }
 .delivery-form, .receipt-checks { margin-top: .75rem; padding-top: .7rem; border-top: 1px solid var(--line); }
 .receipt-checks p { margin-bottom: .45rem; }
+.receipt-checks h3 { margin: 0 0 .45rem; }
+.save-error .button { margin-top: .4rem; }
+[data-issue], [data-action-row], [data-handover], [data-commitment] { scroll-margin-block-start: 4.25rem; }
+.field-readout dd { white-space: pre-wrap; }
 .business-form input.scenario-quantity { max-width: 12rem; }
 .invoice-lines-editor { grid-column: 1 / -1; }
 .invoice-lines-editor small { color: var(--muted); font-weight: 400; }

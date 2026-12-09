@@ -51,20 +51,8 @@
     const invoices = file.records.filter(record => record.type === 'invoice');
     const assessment = core.assess(file.records, file.events, file.decisions, file.reviewHistory);
     const receiptGaps = new Set(assessment.issues.filter(item => ['receipt-billing-gap', 'pending-excess', 'paid-excess'].includes(item.kind)).flatMap(item => item.ids));
-    const counts = new Map();
-    for (const order of file.records.filter(record => record.type === 'order')) {
-      const key = [core.ref(order.fields.orderId), core.ref(order.fields.sku)].join('|');
-      const lines = counts.get(key) ?? [];
-      lines.push(order);
-      counts.set(key, lines);
-    }
-    const missingReceipt = invoices.filter(record => {
-      return core.invoiceDetails(record).rows.some(item => {
-        const po = core.ref(item.fields.orderId), sku = core.ref(item.fields.sku);
-        const linked = counts.get(`${po}|${sku}`);
-        return po && sku && linked?.length === 1 && !assessment.receivingByOrder.get(linked[0].id)?.some(row => row.invoiceIds.includes(record.id));
-      });
-    });
+    const receiptWork = firewall.missingReceipts(file, assessment);
+    const missingReceipt = receiptWork.map(item => item.invoice);
     const corrected = new Set((file.invoiceReviews ?? []).filter(review => review.correctedHoldAt).map(review => review.id));
     const id = invoices.find(record => record.id === state.verificationId)?.id ?? invoices.find(record => receiptGaps.has(record.id))?.id ??
       missingReceipt[0]?.id ?? invoices[0]?.id;
@@ -83,6 +71,7 @@
     else if (latestHold) status = `<p class="business-notice warn">Held by ${esc(latestHold.author)} · ${esc(latestHold.note)}</p>`;
     else if (pastHold && report.state === 'Verified') status = '<p class="review-record">The evidence now satisfies the checks. Review the correction before approving.</p>';
     const missing = report.checks.filter(item => item.state === 'Incomplete');
+    const receiving = new Map((receiptWork.find(item => item.invoice.id === id)?.lines ?? []).map(({ row, orderId }) => [orderId, row.fields.sku]));
     return `${title}
       <div class="stats business-stats" aria-label="Verification counts">
         <div class="stat"><div><strong>${invoices.filter(record => receiptGaps.has(record.id)).length}</strong><span>Invoices with receipt or payment discrepancies</span></div></div>
@@ -102,6 +91,9 @@
         <div class="issue-detail"><ul class="plain-list">${check.evidence.map(text => `<li>${esc(text)}</li>`).join('')}</ul>${check.action ? `<p>${esc(check.action)}</p>` : ''}
         ${check.ids.length ? `<div class="linked-records">${links(check.ids)}</div>` : ''}</div></details>`).join('')}</div>
       ${missing.length ? `<details class="record-revisions"><summary>What to clarify (${missing.length})</summary><ul class="plain-list">${missing.map(check => `<li>${esc(check.action)}</li>`).join('')}</ul></details>` : ''}
+      ${receiving.size ? `<div class="receipt-checks"><h3 class="record-subheading">Record receiving evidence</h3><div class="shift-scope">
+        ${[...receiving].map(([orderId, sku]) => ui.button(`Record delivery for ${esc(sku)}`, 'receipt-from-invoice',
+          `data-order-id="${esc(orderId)}" data-invoice-id="${esc(id)}"`)).join('')}</div></div>` : ''}
       ${report.needsManager ? `<form class="business-form decision-form" data-business-form="manager-review" data-id="${esc(id)}" data-base="${esc(report.base)}">
         <label>Manager sign-off<input name="author" maxlength="80" required></label><label>Sign-off note<input name="note" maxlength="500" required></label>
         <button class="button button-outline button-small">Record manager sign-off</button></form>` : ''}

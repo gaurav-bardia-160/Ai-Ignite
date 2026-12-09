@@ -53,6 +53,7 @@ async function stop(process) {
     page.on('console', item => { if (item.type() === 'error' && /Content Security Policy/.test(item.text())) errors.push(item.text()); });
     await page.goto(url);
     await page.getByRole('heading', { name: 'Operations overview' }).waitFor();
+    await page.getByRole('heading', { name: 'Needs attention' }).waitFor();
     await page.getByText('No reviews pending').waitFor();
     assert.equal(await page.locator('.tool-card').count(), 7);
     assert.equal(await page.getByText('Material recovery', { exact: true }).count(), 0);
@@ -133,15 +134,28 @@ async function stop(process) {
     assert.deepEqual(errors, []);
     console.log('Passed image OCR, scanned-PDF OCR and CSV export with external network access blocked.');
 
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 320, height: 740 });
     await page.goto(`${url}#overview`);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.screenshot({ path: join(__dirname, 'offline-mobile.png'), fullPage: true });
-    await page.getByRole('button', { name: 'Open menu' }).click();
-    await page.getByRole('navigation', { name: 'Tools' }).getByRole('link', { name: 'Case workspace' }).click();
+    const menuToggle = page.getByRole('button', { name: 'Open menu' });
+    await menuToggle.click();
+    assert(await page.getByRole('dialog', { name: 'Workspace navigation' }).isVisible());
+    assert(await page.evaluate(() => document.getElementById('workspace').inert));
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'drawer-close');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'menu-toggle');
+    assert.equal(await menuToggle.getAttribute('aria-expanded'), 'false');
+    await menuToggle.click();
+    await page.mouse.click(315, 200);
+    assert.equal(await menuToggle.getAttribute('aria-expanded'), 'false');
+    await menuToggle.click();
+    await page.getByRole('navigation', { name: 'Workspace pages' }).getByRole('link', { name: 'Case workspace' }).click();
     await page.getByRole('heading', { name: 'Case workspace' }).waitFor();
+    assert.equal(await menuToggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'main');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    console.log('Passed mobile layout and navigation.');
+    console.log('Passed 320 px layout and drawer focus, Escape, backdrop and navigation.');
   } finally {
     await browser?.close();
     await stop(server);
