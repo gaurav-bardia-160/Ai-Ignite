@@ -1,4 +1,4 @@
-# Ai-Ignite · Relay Operations
+# Clareon
 
 Relay is an offline Windows workspace for order extraction, supplier quote comparison, compatibility checks, invoice extraction, duplicate payment detection, listing audits, and packaging inspection. The Order desk connects those seven workflows to each saved order line.
 
